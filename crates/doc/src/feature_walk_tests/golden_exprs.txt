@@ -715,6 +715,7 @@ surface_rebuild
   inputs:
     Tolerance = srebuild.tolerance (Length)
   expressions: srebuild.tolerance
+edit_face
 surface_morph
   inputs:
     Scale factor = smorph.scale (Unitless)
