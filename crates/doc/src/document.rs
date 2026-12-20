@@ -2201,6 +2201,13 @@ pub enum FeatureKind {
         /// Older designs omit this and read as Straight. New designs save the identity.
         #[serde(default)]
         pattern: KnurlPattern,
+        /// Cosmetic markings preserve the exact source solid.
+        #[serde(default, skip_serializing_if = "crate::knurl::KnurlRepresentation::is_modeled")]
+        representation: crate::knurl::KnurlRepresentation,
+        /// Angle to the stock axis for diagonal and diamond patterns.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[walk(angle = "Helix angle")]
+        helix_angle: Option<Expr>,
         #[walk(length = "Pitch")]
         pitch: Expr,
         #[walk(length = "Radial depth")]

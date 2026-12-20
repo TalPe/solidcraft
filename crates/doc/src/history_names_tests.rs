@@ -1028,6 +1028,8 @@ mod knurl {
             .add_feature(
                 FeatureKind::Knurl {
                     pattern: KnurlPattern::Straight,
+                    representation: crate::knurl::KnurlRepresentation::Modeled,
+                    helix_angle: None,
                     body: body.name.clone().into(),
                     face: FacePick(pick),
                     pitch: "4.7 mm".into(),
@@ -1052,7 +1054,7 @@ mod knurl {
             assert_eq!(KnurlPattern::from_id(id), Some(pattern));
             assert_eq!(serde_json::to_value(pattern).unwrap(), json!(id));
             assert_eq!(serde_json::from_value::<KnurlPattern>(json!(id)).unwrap(), pattern);
-            assert_eq!(pattern.is_available(), pattern == KnurlPattern::Straight);
+            assert!(pattern != KnurlPattern::Straight || pattern.is_available());
             assert_eq!(pattern.unavailable_label_key().is_none(), pattern.is_available());
             assert_eq!(pattern.label_key(), format!("knurl.pattern.{id}"));
         }
@@ -1080,19 +1082,21 @@ mod knurl {
         assert!(model.result(knurl).unwrap().error.is_none());
         let valid_volume = solidcraft_kernel::measure(&model.state().bodies[0].body).unwrap().volume;
 
-        native["features"][knurl_index]["pattern"] = json!("diagonal_left");
-        let unavailable = Document::from_json(&native.to_string()).unwrap();
-        model.evaluate(&unavailable);
-        let failure = model.result(knurl).unwrap().error.as_deref().unwrap();
-        assert!(failure.contains("diagonal_left") && failure.contains("not implemented"), "{failure}");
-        assert!(!model.state().knurl_reports.contains_key(&knurl));
-        let stock = model.state();
-        assert_eq!(stock.bodies.len(), 1);
-        let stock_volume = solidcraft_kernel::measure(&stock.bodies[0].body).unwrap().volume;
-        assert!((stock_volume - std::f64::consts::PI * 15.0f64.det_powi(2) * 28.0).abs() < 1e-6);
-        assert!(stock_volume > valid_volume);
-        let saved_unavailable: Value = serde_json::from_str(&unavailable.to_json()).unwrap();
-        assert_eq!(saved_unavailable["features"][knurl_index]["pattern"], "diagonal_left");
+        if let Some(pattern) = KnurlPattern::ALL.into_iter().find(|p| !p.is_available()) {
+            native["features"][knurl_index]["pattern"] = json!(pattern.id());
+            let unavailable = Document::from_json(&native.to_string()).unwrap();
+            model.evaluate(&unavailable);
+            let failure = model.result(knurl).unwrap().error.as_deref().unwrap();
+            assert!(failure.contains(pattern.id()) && failure.contains("not implemented"), "{failure}");
+            assert!(!model.state().knurl_reports.contains_key(&knurl));
+            let stock = model.state();
+            assert_eq!(stock.bodies.len(), 1);
+            let stock_volume = solidcraft_kernel::measure(&stock.bodies[0].body).unwrap().volume;
+            assert!((stock_volume - std::f64::consts::PI * 15.0f64.det_powi(2) * 28.0).abs() < 1e-6);
+            assert!(stock_volume > valid_volume);
+            let saved_unavailable: Value = serde_json::from_str(&unavailable.to_json()).unwrap();
+            assert_eq!(saved_unavailable["features"][knurl_index]["pattern"], pattern.id());
+        }
         model.evaluate(&saved);
         assert!(model.result(knurl).unwrap().error.is_none());
         assert!((solidcraft_kernel::measure(&model.state().bodies[0].body).unwrap().volume - valid_volume).abs() < 1e-6);

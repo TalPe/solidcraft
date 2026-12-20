@@ -839,6 +839,9 @@ impl Writer {
         if !st.split_off.is_empty() {
             r["split_off"] = serde_json::to_value(&st.split_off).ok()?;
         }
+        if !st.knurl_marks.is_empty() {
+            r["knurl_marks"] = serde_json::to_value(&st.knurl_marks).ok()?;
+        }
         // A modelled thread is the body's groove, not a cosmetic marking: keep its record so
         // `model.threads` lists it after the design is opened again (#26387).
         if !st.modelled_threads.is_empty() {
@@ -1549,6 +1552,15 @@ impl SavedModel {
                 // Nor a living hinge's report: its result is read from the evaluation that cut it.
                 living_hinges: BTreeMap::new(),
                 knurl_reports: BTreeMap::new(),
+                knurl_marks: match s.get("knurl_marks") {
+                    Some(v) => {
+                        if v.as_array().is_none_or(|marks| marks.len() > MAX_ITEMS) {
+                            return Err(bad("saved model: knurl marking count"));
+                        }
+                        decode(v).map_err(invalid)?
+                    }
+                    None => Vec::new(),
+                },
                 // Older saved models have none: their joins named no piece they split off.
                 split_off: match s.get("split_off") {
                     Some(v) => {
@@ -2596,6 +2608,9 @@ pub(super) fn required_family(kind: &FeatureKind) -> Option<kernel::result_versi
         }
         // A join of many bodies (`union_apart`, `join_apart`) went round the router.
         FeatureKind::Combine { .. } => Some(Family::Boolean),
+        FeatureKind::Knurl { pattern, representation, .. } if representation.is_modeled() && *pattern != crate::knurl::KnurlPattern::Straight => {
+            Some(Family::Boolean)
+        }
         // Surface Extend moves a face's edges out along its surface (`kernel::extend_surface`).
         FeatureKind::SurfaceOffset { .. }
         | FeatureKind::SurfaceMatch { .. }
