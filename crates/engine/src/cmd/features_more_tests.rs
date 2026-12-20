@@ -10001,7 +10001,22 @@ fn modeled_knurl_stl_has_closed_connected_grooves_within_the_export_chord() {
         let mut loaded = Session::default();
         run(&mut loaded, "file.insert_mesh", json!({"path":path}));
         let state = loaded.model.state();
-        let mesh = state.bodies[0].mesh();
+        let facets = state.bodies[0].mesh();
+        // STL stores an independent vertex at each triangle corner. Index equal
+        // coordinates without moving vertices or dropping any exported triangles.
+        let mut mesh = solidcraft_geom::Mesh::default();
+        let mut indices = std::collections::HashMap::new();
+        mesh.triangles = facets.triangles.iter().map(|triangle| {
+            facets.tri(triangle).unwrap().map(|point| {
+                assert!(point.is_finite(), "non-finite STL vertex");
+                let key = [point.x, point.y, point.z].map(|value| (value + 0.0).to_bits());
+                *indices.entry(key).or_insert_with(|| {
+                    let index = u32::try_from(mesh.positions.len()).unwrap();
+                    mesh.positions.push(point);
+                    index
+                })
+            })
+        }).collect();
         let mut links = vec![Vec::new(); mesh.positions.len()];
         let mut lowest_in_band = 15.0_f64;
         let mut outside_radius_error = 0.0_f64;
