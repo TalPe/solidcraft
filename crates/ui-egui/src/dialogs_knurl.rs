@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use solidcraft_engine::{
     Sel, Session,
     cmd::{KnurlFace, knurl_face},
-    doc::{Feature, FeatureKind, KnurlReport, expr::Kind as ValueKind, knurl::KnurlPattern},
+    doc::{Feature, FeatureKind, KnurlReport, expr::Kind as ValueKind, knurl::{KnurlPattern, KnurlRepresentation}},
 };
 use solidcraft_ui_intent::form::Quantity;
 use std::cell::RefCell;
@@ -23,9 +23,11 @@ const PRESETS: [&str; 6] = ["0.5 mm", "0.6 mm", "0.8 mm", "1.0 mm", "1.2 mm", "1
 #[derive(Clone, Debug)]
 pub struct Knurl {
     pub(crate) pattern: KnurlPattern,
+    pub(crate) representation: KnurlRepresentation,
     pub(crate) pitch: String,
     pub(crate) depth: String,
     pub(crate) angle: String,
+    pub(crate) helix_angle: String,
     pub(crate) full_length: bool,
     pub(crate) offset: String,
     pub(crate) length: String,
@@ -42,6 +44,7 @@ struct SavedExpressions {
     pitch: String,
     depth: String,
     angle: String,
+    helix_angle: Option<String>,
     offset: String,
     length: Option<String>,
 }
@@ -59,9 +62,11 @@ impl Default for Knurl {
     fn default() -> Self {
         Self {
             pattern: KnurlPattern::default(),
+            representation: KnurlRepresentation::Modeled,
             pitch: PRESETS[3].into(),
             depth: "0.3 mm".into(),
             angle: "90 deg".into(),
+            helix_angle: "30 deg".into(),
             full_length: true,
             offset: "0 mm".into(),
             length: String::new(),
@@ -117,6 +122,12 @@ impl Knurl {
             "depth": length(&self.depth, saved.map(|s| s.depth.as_str())),
             "angle": expression(&self.angle, saved.map(|s| s.angle.as_str()), ValueKind::Angle),
         });
+        if !self.representation.is_modeled() {
+            params["representation"] = json!("cosmetic");
+        }
+        if self.pattern.uses_helix() {
+            params["helix_angle"] = json!(expression(&self.helix_angle, saved.and_then(|s| s.helix_angle.as_deref()), ValueKind::Angle));
+        }
         if self.full_length {
             params["full_length"] = json!(true);
             params["offset"] = json!(saved.filter(|s| s.length.is_none()).map_or("0 mm", |s| s.offset.as_str()));
@@ -169,6 +180,16 @@ pub(crate) fn rows(app: &SolveApp, host: &mut impl ToolBody, draft: &mut Knurl, 
         draft.pattern = choice;
     }
 
+    let representations = [
+        ("modeled", tr!("knurl.ui.modeled"), None),
+        ("cosmetic", tr!("knurl.ui.cosmetic"), None),
+    ];
+    let mut representation = usize::from(!draft.representation.is_modeled());
+    host.show([Field::content("knurl_representation", Content::AvailableChoice {
+        label: tr!("knurl.ui.representation"), selected: &mut representation, options: &representations,
+    }).target("dialog:knurl_representation")]);
+    draft.representation = if representation == 0 { KnurlRepresentation::Modeled } else { KnurlRepresentation::Cosmetic };
+
     let mut presets = PRESETS.to_vec();
     presets.push(tr!("knurl.ui.custom"));
     let mut preset = draft.preset.filter(|&p| PRESETS.get(p).is_some_and(|&s| s == draft.pitch)).unwrap_or(PRESETS.len());
@@ -186,7 +207,7 @@ pub(crate) fn rows(app: &SolveApp, host: &mut impl ToolBody, draft: &mut Knurl, 
         Field::expr("knurl_pitch", "knurl.ui.pitch", &mut draft.pitch, "")
             .with_quantity(Quantity::Length)
             .target("dialog:knurl_pitch")
-            .with_help(tr!("knurl.ui.pitch_tip")),
+            .with_help(if draft.pattern.uses_helix() { tr!("knurl.ui.normal_pitch_tip") } else { tr!("knurl.ui.pitch_tip") }),
         Field::expr("knurl_depth", "ui.depth", &mut draft.depth, "")
             .with_quantity(Quantity::Length)
             .target("dialog:knurl_depth")
@@ -196,6 +217,14 @@ pub(crate) fn rows(app: &SolveApp, host: &mut impl ToolBody, draft: &mut Knurl, 
             .target("dialog:knurl_angle")
             .with_help(tr!("knurl.ui.angle_tip")),
     ]);
+    if draft.pattern.uses_helix() {
+        enter |= host.show([
+            Field::expr("knurl_helix_angle", "knurl.ui.helix_angle", &mut draft.helix_angle, "")
+                .with_quantity(Quantity::Angle)
+                .target("dialog:knurl_helix_angle")
+                .with_help(tr!("knurl.ui.helix_angle_tip")),
+        ]);
+    }
     if draft.preset.is_some_and(|p| PRESETS.get(p).is_some_and(|&s| s != draft.pitch)) {
         draft.preset = None;
     }
@@ -231,8 +260,10 @@ pub(crate) fn rows(app: &SolveApp, host: &mut impl ToolBody, draft: &mut Knurl, 
         Field::content("knurl_calculated", Content::Heading(tr!("knurl.ui.calculated"))),
         Field::value("knurl_count", "knurl.ui.count", &count).target("dialog:knurl_count"),
         Field::value("knurl_effective_pitch", "knurl.ui.effective_pitch", &pitch).target("dialog:knurl_effective_pitch"),
-        Field::value("knurl_root_diameter", "knurl.ui.root_diameter", &root).target("dialog:knurl_root_diameter"),
     ]);
+    if draft.representation.is_modeled() {
+        host.show([Field::value("knurl_root_diameter", "knurl.ui.root_diameter", &root).target("dialog:knurl_root_diameter")]);
+    }
     if let Err(error) = measured {
         host.show([Field::error_status("knurl_validation", &error).target("dialog:knurl_validation")]);
     }
@@ -242,14 +273,16 @@ pub(crate) fn rows(app: &SolveApp, host: &mut impl ToolBody, draft: &mut Knurl, 
 /// Edit Feature rolls the marker back before calling this. A saved persistent name must resolve
 /// on its own input body. Legacy point-only picks also resolve on that body alone.
 pub(crate) fn reopen(dialog: &mut Dialog, session: &Session, feature: &Feature) {
-    let FeatureKind::Knurl { body, face, pattern, pitch, depth, angle, offset, length } = &feature.kind else { return };
+    let FeatureKind::Knurl { body, face, pattern, representation, helix_angle, pitch, depth, angle, offset, length } = &feature.kind else { return };
     let Kind::Knurl(draft) = &mut dialog.kind else { return };
     let shown_length = |expr: &solidcraft_engine::doc::Expr| shown_expr(expr, ValueKind::Length);
     draft.pattern = *pattern;
+    draft.representation = *representation;
     draft.pitch = shown_length(pitch);
     draft.preset = PRESETS.iter().position(|&p| p == draft.pitch);
     draft.depth = shown_length(depth);
     draft.angle = shown_expr(angle, ValueKind::Angle);
+    draft.helix_angle = helix_angle.as_ref().map_or_else(|| "30 deg".into(), |value| shown_expr(value, ValueKind::Angle));
     draft.offset = shown_length(offset);
     draft.full_length = length.is_none();
     if let Some(length) = length {
@@ -260,6 +293,7 @@ pub(crate) fn reopen(dialog: &mut Dialog, session: &Session, feature: &Feature) 
         pitch: pitch.to_string(),
         depth: depth.to_string(),
         angle: angle.to_string(),
+        helix_angle: helix_angle.as_ref().map(ToString::to_string),
         offset: offset.to_string(),
         length: length.as_ref().map(ToString::to_string),
     });

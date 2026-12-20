@@ -4442,6 +4442,11 @@ fn body_scene(
     // on the fallback path, keeping wireframe and explicit inspection styles intact.
     sc.defer_block_edges = shaded && edges && !hidden_edges && !markers && instances.edges.is_none();
     let mut thread_budget = solidcraft_engine::cosmetic_threads::Budget::default();
+    let mut knurl_budget = solidcraft_engine::cosmetic_threads::Budget::default();
+    let mut knurl_marks = std::collections::HashMap::<&str, Vec<_>>::new();
+    for mark in &st.knurl_marks {
+        knurl_marks.entry(mark.body.as_str()).or_default().push(mark);
+    }
     for (b, (faded, identity, slots, copy, triangle_edge)) in shown.into_iter().zip(keyed) {
         // What an Isolate hid, shown as its edges: faint edges, no faces, never from a plan or an
         // instance (whose faces those draw).
@@ -4478,6 +4483,18 @@ fn body_scene(
         {
             let mesh = shown_mesh(app, b, &active_bodies);
             for (a, c) in solidcraft_engine::cosmetic_threads::segments_with_budget(b, &mesh, &st.threads, &mut thread_budget) {
+                sc.line(a.to_f32(), c.to_f32(), slots.edge, 0.85, false);
+            }
+        }
+        if shaded
+            && !faded
+            && resolved.opacity * display >= 0.999
+            && resolved.face_looks.values().all(|l| l.opacity >= 0.999)
+            && knurl_budget.available()
+            && let Some(marks) = knurl_marks.get(b.name.as_str())
+        {
+            let mesh = shown_mesh(app, b, &active_bodies);
+            for [a, c] in solidcraft_engine::cosmetic_threads::knurl_segments(b, &mesh, marks, &mut knurl_budget) {
                 sc.line(a.to_f32(), c.to_f32(), slots.edge, 0.85, false);
             }
         }

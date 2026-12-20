@@ -6976,7 +6976,7 @@ mod knurl {
     }
 
     #[test]
-    fn future_patterns_are_visible_in_order_and_inert() {
+    fn pattern_choices_follow_the_metadata_order_and_availability() {
         let mut h = stock();
         open_with_preselection(&mut h);
         let items = ["straight", "diagonal_left", "diagonal_right", "diamond_raised", "diamond_recessed", "cross_raised", "cross_recessed"];
@@ -6998,13 +6998,46 @@ mod knurl {
             if scenario::handle_at(&handle).is_none() {
                 click(&mut h, "dialog:knurl_pattern");
             }
+            let previous = draft(&mut h).pattern;
+            let pattern = KnurlPattern::from_id(id).unwrap();
             click(&mut h, &handle);
-            assert_eq!(draft(&mut h).pattern, KnurlPattern::Straight);
+            assert_eq!(draft(&mut h).pattern, if pattern.is_available() { pattern } else { previous });
         }
-        // The command path also refuses a disabled pattern even if a draft holds it.
-        draft(&mut h).pattern = KnurlPattern::DiagonalLeft;
+        if let Some(pattern) = KnurlPattern::ALL.into_iter().find(|p| !p.is_available()) {
+            draft(&mut h).pattern = pattern;
+            enabled(&mut h, false);
+            assert!(commands(&h).is_err());
+        }
+    }
+
+    #[test]
+    fn representation_and_helix_controls_follow_the_selected_knurl_pattern() {
+        use solidcraft_engine::doc::knurl::KnurlRepresentation;
+        let mut h = stock();
+        h.app.run("parameters.add", json!({"name":"knurl_beta","expression":"35 deg"})).unwrap();
+        open_with_preselection(&mut h);
+        enabled(&mut h, true);
+        assert!(commands(&h).unwrap()[0].1.get("helix_angle").is_none());
+        assert!(scenario::handle_at("dialog:knurl_helix_angle").is_none());
+
+        let d = draft(&mut h);
+        d.pattern = KnurlPattern::DiagonalRight;
+        d.helix_angle = "knurl_beta".into();
+        enabled(&mut h, true);
+        assert!(scenario::handle_at("dialog:knurl_helix_angle").is_some());
+        assert_eq!(commands(&h).unwrap()[0].1["helix_angle"], "knurl_beta");
+        draft(&mut h).helix_angle = "90 deg".into();
         enabled(&mut h, false);
-        assert!(commands(&h).is_err());
+
+        let d = draft(&mut h);
+        d.pattern = KnurlPattern::CrossRecessed;
+        d.representation = KnurlRepresentation::Cosmetic;
+        enabled(&mut h, true);
+        let params = &commands(&h).unwrap()[0].1;
+        assert_eq!(params["representation"], "cosmetic");
+        assert!(params.get("helix_angle").is_none());
+        assert!(scenario::handle_at("dialog:knurl_helix_angle").is_none());
+        assert!(scenario::handle_at("dialog:knurl_root_diameter").is_none());
     }
 
     #[test]
