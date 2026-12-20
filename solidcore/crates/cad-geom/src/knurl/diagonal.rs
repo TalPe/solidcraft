@@ -5,7 +5,7 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 use crate::det;
 
 /// Maximum number of grooves admitted to the direct diagonal path.
-pub const MAX_GROOVES: u32 = 100;
+pub const MAX_GROOVES: u32 = 500;
 
 const SEAM_ROUNDOFF: f64 = 1e-13;
 

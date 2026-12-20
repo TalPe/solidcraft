@@ -463,6 +463,55 @@ fn diagonal_cap_bands_and_rigid_stock() -> TestResult {
 }
 
 #[test]
+fn diagonal_large_stock_full_and_partial_bands_are_qualified_through_500_starts() -> TestResult {
+    use solidcraft_kernel_api::Modelling;
+    let radius = 30.0;
+    let height = 28.0;
+    let body = kernel::cylinder(Vec3::ZERO, Vec3::Z, radius, height)?;
+    let face = wall(&body, radius)?;
+    for (count, pitch, depth, length) in [
+        (163, 1.0, 0.3, None),
+        (500, TAU * radius * (std::f64::consts::PI / 6.0).det_cos() / 500.0, 0.09, Some(20.0)),
+    ] {
+        for left in [true, false] {
+            let request = solidcraft_kernel_api::KnurlRequest {
+                pitch, depth, offset: if length.is_some() { 3.0 } else { 0.0 },
+                ..diagonal_request(left, count, 30.0, 0.0, length)
+            };
+            let result = kernel::Solidcore.knurl(&body, face, request)?;
+            assert_eq!(result.groove_count, count);
+            assert!((result.root_diameter - 2.0 * (radius - depth)).abs() < 1e-8);
+            assert!(result.body.validity().is_empty());
+            assert_eq!(result.body.lumps()?.len(), 1);
+            if count == 163 {
+                // Independently integrate the transverse wedge by midpoint quadrature.
+                // At the root the normal section scales the transverse slope by the
+                // root-to-crest radius ratio and the helix's axial slope.
+                let root = radius - depth;
+                let transverse = (1.0_f64 + (root / radius * (std::f64::consts::PI / 6.0).det_tan()).powi(2)).sqrt().det_atan();
+                let half_mouth = transverse - (root / radius * transverse.det_sin()).det_asin();
+                let steps = 16_384;
+                let increment = half_mouth / f64::from(steps);
+                let area = (0..steps).map(|i| {
+                    let theta = (f64::from(i) + 0.5) * increment;
+                    let surface = root * transverse.det_sin() / (transverse - theta).det_sin();
+                    (radius * radius - surface * surface) * increment
+                }).sum::<f64>();
+                let expected_removed = area * f64::from(count) * height;
+                let stock_volume = std::f64::consts::PI * radius * radius * height;
+                let volume = result.body.volume_at(1e-8).ok_or("missing modeled volume")?;
+                assert!((stock_volume - volume - expected_removed).abs() < 1e-6);
+                let step = kernel::step_export(&[&result.body], "163 diagonal grooves")?;
+                let imported = kernel::step_import(&step)?;
+                let [imported] = imported.bodies.as_slice() else { return Err("STEP lost the diagonal body".into()); };
+                assert!(imported.closed && kernel::validity(&imported.body).ok());
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn diagonal_material_follows_the_signed_helix_and_the_requested_root() -> TestResult {
     use solidcore_record::brep::Surface;
     use solidcraft_kernel_api::Modelling;
