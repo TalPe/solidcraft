@@ -1,5 +1,6 @@
 //! Read-only measurements for a Knurl editor's current face and expressions.
 
+#[cfg(not(feature = "solidcore"))]
 use cad_geom::cylinder::full_turn_error;
 use cad_geom::knurl::{Input, Plan, PitchFit, crossing, diagonal, fit_pitch};
 use cad_geom::v_grooves::{Profile, Refusal, axial_band};
@@ -8,7 +9,9 @@ use cad_values::Vec2;
 use serde_json::Value;
 use solidcraft_doc::expr::Kind;
 use solidcraft_doc::{COSMETIC_KNURL_GROOVES, Expr, KnurlReport, ModelBody, knurl::KnurlPattern};
-use solidcraft_kernel::{Body, CylinderFace, EdgeCurveKind};
+use solidcraft_kernel::{Body, CylinderFace};
+#[cfg(not(feature = "solidcore"))]
+use solidcraft_kernel::EdgeCurveKind;
 use solidcraft_ui_text::{format as localize, tr_by_id};
 
 use super::features::{built_length, optional_expr};
@@ -59,20 +62,33 @@ pub fn knurl_face(body: &ModelBody, face: usize) -> Result<KnurlFace> {
     if names.iter().filter(|other| *other == name).count() != 1 {
         return Err(validation_error("knurl.validation.invalid_face_reference"));
     }
-    let face_count = stock.face_count();
-    let planar_caps = (0..face_count).filter(|&index| index != face && stock.planar_face(index).is_some()).count();
-    let simple_stock = matches!(face_count, 3 | 4)
-        && planar_caps == 2
-        && stock.split_lines().is_none_or(|lines| lines.is_empty())
-        && solidcraft_kernel::revolution_axis(stock).is_ok_and(|axis| axis.is_some());
-    let direct_stock = simple_stock && face_count == 3 && has_whole_cap_rims(stock, face);
-    let bore_radius = (simple_stock && face_count == 4)
-        .then(|| {
-            (0..face_count)
-                .filter(|&index| index != face)
-                .find_map(|index| solidcraft_kernel::exact_cylinder_face(stock, index).filter(|bore| bore.internal).map(|bore| bore.radius))
-        })
-        .flatten();
+    #[cfg(feature = "solidcore")]
+    let (direct_stock, bore_radius) = {
+        use solidcraft_kernel::knurl::{CylindricalStock, cylindrical_stock};
+        match cylindrical_stock(stock, face) {
+            Some(CylindricalStock::Solid) => (true, None),
+            Some(CylindricalStock::Hollow { bore_radius }) => (false, Some(bore_radius)),
+            None => (false, None),
+        }
+    };
+    #[cfg(not(feature = "solidcore"))]
+    let (direct_stock, bore_radius) = {
+        let face_count = stock.face_count();
+        let planar_caps = (0..face_count).filter(|&index| index != face && stock.planar_face(index).is_some()).count();
+        let simple_stock = matches!(face_count, 3 | 4)
+            && planar_caps == 2
+            && stock.split_lines().is_none_or(|lines| lines.is_empty())
+            && solidcraft_kernel::revolution_axis(stock).is_ok_and(|axis| axis.is_some());
+        let direct_stock = simple_stock && face_count == 3 && has_whole_cap_rims(stock, face);
+        let bore_radius = (simple_stock && face_count == 4)
+            .then(|| {
+                (0..face_count)
+                    .filter(|&index| index != face)
+                    .find_map(|index| solidcraft_kernel::exact_cylinder_face(stock, index).filter(|bore| bore.internal).map(|bore| bore.radius))
+            })
+            .flatten();
+        (direct_stock, bore_radius)
+    };
     Ok(KnurlFace {
         body: body.name.clone(),
         face: name.clone(),
@@ -85,6 +101,7 @@ pub fn knurl_face(body: &ModelBody, face: usize) -> Result<KnurlFace> {
     })
 }
 
+#[cfg(not(feature = "solidcore"))]
 /// Both planar caps must be bounded by exactly one circle of the selected wall.
 fn has_whole_cap_rims(stock: &Body, wall: usize) -> bool {
     let wall_edges = solidcraft_kernel::face_edge_indices(stock, wall);
@@ -191,6 +208,11 @@ impl KnurlFace {
         let crossing_pattern = pattern.is_some_and(|pattern| matches!(
             pattern, KnurlPattern::DiamondRaised | KnurlPattern::DiamondRecessed | KnurlPattern::CrossRaised | KnurlPattern::CrossRecessed
         ));
+        #[cfg(feature = "solidcore")]
+        let direct_cross = self.direct_stock && !cosmetic
+            && pattern.is_some_and(|pattern| matches!(pattern, KnurlPattern::CrossRaised | KnurlPattern::CrossRecessed));
+        #[cfg(not(feature = "solidcore"))]
+        let direct_cross = false;
         let advanced = pattern.is_some_and(|pattern| pattern != KnurlPattern::Straight);
         let reaches_rim = band.is_some_and(|[lo, hi]| lo == 0.0 || hi == self.length);
         let full = band.is_some_and(|[lo, hi]| lo == 0.0 && hi == self.length);
@@ -199,17 +221,19 @@ impl KnurlFace {
             if advanced && !self.direct_stock {
                 errors.push(validation_error("knurl.validation.advanced_stock"));
             }
-            if crossing_pattern && reaches_rim {
+            if crossing_pattern && reaches_rim && !direct_cross {
                 errors.push(bad(CMD, localize("knurl.validation.crossing_extent", &[
                     ("clearance", &diagnostic_length(&session.doc, tolerance)),
                 ])));
-            } else if reaches_rim && !advanced && self.stock.face_count() > 4 {
+            } else if reaches_rim && !advanced && !self.direct_stock && self.bore_radius.is_none() {
                 errors.push(validation_error("knurl.validation.rim_clearance"));
             }
         }
-        let limit = if cosmetic { COSMETIC_KNURL_GROOVES } else if crossing_pattern { crossing::MAX_GROOVES }
-            else if advanced { diagonal::MAX_GROOVES } else { straight_limit(direct) };
-        let max_intersections = if cosmetic { u64::MAX } else { crossing::MAX_INTERSECTIONS };
+        let (limit, max_intersections) = if cosmetic { (COSMETIC_KNURL_GROOVES, u64::MAX) }
+            else if direct_cross { direct_cross_limits() }
+            else if crossing_pattern { (crossing::MAX_GROOVES, crossing::MAX_INTERSECTIONS) }
+            else if advanced { (diagonal::MAX_GROOVES, 0) }
+            else { (straight_limit(direct), 0) };
         let fit = pitch.zip(helix).and_then(|(pitch, helix)| {
             let fit = fit_pitch(self.cylinder.radius, pitch, helix).map_err(|error| match error {
                 cad_geom::knurl::Refusal::GrooveLimit => bad(CMD, localize("knurl.validation.pitch_closure", &[
@@ -231,8 +255,11 @@ impl KnurlFace {
                 return None;
             }
             view.root_diameter = Some(diameter(root));
-            if !advanced && !cosmetic && self.bore_radius.is_some_and(|bore| root <= bore + tolerance) {
-                errors.push(validation_error("knurl.validation.bore_wall"));
+            if !advanced && !cosmetic && let Some(bore) = self.bore_radius.filter(|&bore| root <= bore + tolerance) {
+                errors.push(bad(CMD, localize("knurl.validation.bore_wall_values", &[
+                    ("depth", &diagnostic_length(&session.doc, depth)),
+                    ("limit", &diagnostic_length(&session.doc, self.cylinder.radius - bore - tolerance)),
+                ])));
             }
             Some(depth)
         });
@@ -259,6 +286,8 @@ impl KnurlFace {
                     other => bad(CMD, other.to_string()),
                 }), errors)
             });
+            #[cfg(feature = "solidcore")]
+            let valid_relief = plan.is_some();
             // A shallow witness has the same grid and does not perform a cut.
             let plan = plan.or_else(|| {
                 crossing_pattern.then(|| Plan::new(input(2.0 * tolerance, std::f64::consts::FRAC_PI_2)).ok()).flatten()
@@ -270,6 +299,27 @@ impl KnurlFace {
                 ])));
             }
             let crossings = plan.intersection_count();
+            #[cfg(feature = "solidcore")]
+            if direct_cross && valid_relief && crossings != 0 {
+                let ring_count = plan.families()[1].map_or(0, |rings| rings.count());
+                let legacy = !reaches_rim && crossings <= crossing::MAX_INTERSECTIONS
+                    && fit.is_some_and(|fit| fit.count <= crossing::MAX_GROOVES) && ring_count <= crossing::MAX_GROOVES;
+                if !legacy {
+                    if let Some(fit) = fit.filter(|fit| fit.count < solidcraft_kernel::knurl::CROSS_DIRECT_MIN_ANGULAR) {
+                        let limit = solidcraft_kernel::knurl::CROSS_DIRECT_MIN_ANGULAR;
+                        errors.push(bad(CMD, localize("knurl.validation.cross_wide_sector", &[
+                            ("requested", &fit.count.to_string()), ("limit", &limit.to_string()),
+                            ("pitch", &diagnostic_length(&session.doc, fit.pitch_for(limit))),
+                        ])));
+                    }
+                    if let Some(clearance) = solidcraft_kernel::knurl::cross_ring_clearance(plan).filter(|&clearance| clearance <= tolerance) {
+                        errors.push(bad(CMD, localize("knurl.validation.cross_ring_clipping", &[
+                            ("clearance", &diagnostic_length(&session.doc, clearance)),
+                            ("limit", &diagnostic_length(&session.doc, tolerance)),
+                        ])));
+                    }
+                }
+            }
             if crossing_pattern && crossings == 0 && !cosmetic {
                 errors.push(validation_error("knurl.validation.empty_crossings"));
             }
@@ -310,6 +360,14 @@ impl KnurlFace {
             _ => Err(validation_error("knurl.validation.size")),
         }
     }
+}
+
+fn direct_cross_limits() -> (u32, u64) {
+    #[cfg(feature = "solidcore")]
+    let limits = (solidcraft_kernel::knurl::CROSS_DIRECT_LIMIT, solidcraft_kernel::knurl::CROSS_DIRECT_INTERSECTIONS);
+    #[cfg(not(feature = "solidcore"))]
+    let limits = (crossing::MAX_GROOVES, crossing::MAX_INTERSECTIONS);
+    limits
 }
 
 fn straight_limit(direct: bool) -> u32 {

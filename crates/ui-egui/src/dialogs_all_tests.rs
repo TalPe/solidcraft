@@ -7055,6 +7055,39 @@ mod knurl {
         assert!(scenario::handle_at("dialog:validation").is_none());
     }
 
+    #[cfg(feature = "solidcore")]
+    #[test]
+    fn cross_validation_uses_direct_capacity_and_reports_band_clipping() {
+        let mut h = stock();
+        open_with_preselection(&mut h);
+        draft(&mut h).pattern = KnurlPattern::CrossRaised;
+        draft(&mut h).pitch = "1 mm".into();
+        enabled(&mut h, true);
+        expect_value(&h, "Groove count", "94");
+
+        draft(&mut h).full_length = false;
+        draft(&mut h).offset = "1 mm".into();
+        draft(&mut h).length = "5.6 mm".into();
+        enabled(&mut h, false);
+        let issue = commands(&h).unwrap_err();
+        assert!(issue.contains("circumferential groove crosses or approaches a band end"), "{issue}");
+        expect_value(&h, "Groove count", "94");
+        draft(&mut h).length = "6 mm".into();
+        enabled(&mut h, true);
+        assert!(scenario::handle_at("dialog:validation").is_none());
+
+        let limit = solidcraft_kernel::knurl::CROSS_DIRECT_LIMIT;
+        let requested = limit + 7;
+        let pitch = std::f64::consts::PI * 30.0 / f64::from(requested);
+        draft(&mut h).pitch = format!("{pitch:.10} mm");
+        draft(&mut h).depth = format!("{:.10} mm", 0.2 * pitch);
+        enabled(&mut h, false);
+        let issue = commands(&h).unwrap_err();
+        assert!(issue.contains(&requested.to_string()) && issue.contains(&limit.to_string()), "{issue}");
+        assert!(issue.contains(&solidcraft_kernel::knurl::CROSS_DIRECT_INTERSECTIONS.to_string()), "{issue}");
+        expect_value(&h, "Groove count", &requested.to_string());
+    }
+
     #[test]
     fn representation_and_helix_controls_follow_the_selected_knurl_pattern() {
         use solidcraft_engine::doc::knurl::KnurlRepresentation;

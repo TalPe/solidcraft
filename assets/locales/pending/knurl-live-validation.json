@@ -1,7 +1,10 @@
 {
   "en": {
     "knurl.validation.band_value": "The offset is {offset} and the band length is {length}. Both must fit within the {height} cylindrical face. Shorten the band or reduce the offset.",
+    "knurl.validation.bore_wall_values": "Depth {depth} leaves too little wall above the bore. Use a depth below {limit}.",
     "knurl.validation.cosmetic_density_limit": "{requested} cosmetic grooves at {effective} effective pitch. Limit {limit}. Increase the pitch to at least {pitch}.",
+    "knurl.validation.cross_ring_clipping": "A circumferential groove crosses or approaches a band end. Clearance {clearance}. Allow more than {limit} by adjusting length, pitch or depth.",
+    "knurl.validation.cross_wide_sector": "{requested} angular grooves requested. Use at least {limit}. Reduce pitch to {pitch}, or use an interior band.",
     "knurl.validation.crossing_extent": "This modeled pattern cannot reach a stock rim. Use a partial length with more than {clearance} clearance at each end, or select Cosmetic.",
     "knurl.validation.crossing_limit": "This band produces {requested} crossings. The current limit is {limit}. Increase the pitch or shorten the band.",
     "knurl.validation.density_limit": "{requested} grooves at {effective} effective pitch. Limit {limit}. Increase the pitch to at least {pitch} or select Cosmetic.",
@@ -17,7 +20,10 @@
   },
   "he": {
     "knurl.validation.band_value": "ההיסט הוא {offset} ואורך הפס הוא {length}. שניהם חייבים להיכנס בתוך פני הגליל שאורכם {height}. יש לקצר את הפס או להקטין את ההיסט.",
+    "knurl.validation.bore_wall_values": "עומק של {depth} משאיר דופן דקה מדי מעל הקדח. יש להשתמש בעומק קטן מ־{limit}.",
     "knurl.validation.cosmetic_density_limit": "{requested} חריצים בייצוג חזותי בפסיעה בפועל של {effective}. המגבלה היא {limit}. יש להגדיל את הפסיעה ל־{pitch} לפחות.",
+    "knurl.validation.cross_ring_clipping": "חריץ היקפי חוצה את קצה הפס או קרוב אליו מדי. המרווח הוא {clearance}. יש לשנות את האורך, הפסיעה או העומק כדי להשאיר יותר מ־{limit}.",
+    "knurl.validation.cross_wide_sector": "התבקשו {requested} חריצים זוויתיים. יש להשתמש ב־{limit} לפחות, להקטין את הפסיעה ל־{pitch}, או לבחור בפס פנימי.",
     "knurl.validation.crossing_extent": "הדוגמה הממודלת הזאת אינה יכולה להגיע לשפת הגליל. יש לבחור באורך חלקי ולהשאיר מרווח גדול מ־{clearance} בכל קצה, או לבחור בייצוג חזותי.",
     "knurl.validation.crossing_limit": "בפס הזה יש {requested} הצטלבויות. המגבלה הנוכחית היא {limit}. יש להגדיל את הפסיעה או לקצר את הפס.",
     "knurl.validation.density_limit": "{requested} חריצים בפסיעה בפועל של {effective}. המגבלה היא {limit}. יש להגדיל את הפסיעה ל־{pitch} לפחות או לבחור בייצוג חזותי.",
