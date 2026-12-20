@@ -270,6 +270,26 @@ impl Palette {
         }
     }
 
+    /// Copy the face relief of the model palette into a palette with the same stable slots.
+    pub fn with_stable_relief_from(mut self, model: &Self) -> Self {
+        self.relief.extend(model.relief.range(..self.stable_len.min(model.stable_len) as u32).map(|(&slot, relief)| (slot, relief.clone())));
+        self
+    }
+
+    /// Stable face slots with relief in the given range.
+    pub fn relief_slots(&self, first: u32, count: u32) -> impl Iterator<Item = PaletteIndex> + '_ {
+        self.relief.range(first..first.saturating_add(count)).map(|(&slot, _)| PaletteIndex(slot))
+    }
+
+    /// A separate tinted entry for a highlighted face. Relief belongs to the face and cannot
+    /// share the palette's colour-based lookup with unrelated faces using the same highlight.
+    pub fn tint_relief(&mut self, source: PaletteIndex, rgba: [u8; 4]) -> PaletteIndex {
+        let Some(relief) = self.relief.get(&source.0).cloned() else { return self.intern(rgba) };
+        let Some(tinted) = self.own_entry(rgba) else { return source };
+        self.relief.insert(tinted.0, relief);
+        tinted
+    }
+
     /// The PBR materials by palette index.
     pub fn materials(&self) -> &[Material] {
         &self.materials
@@ -7234,6 +7254,49 @@ mod tests {
             assert_eq!(palette.intern_moved(rgba, slot).0, want);
         }
         assert_eq!(palette.entries(), entries.as_slice());
+    }
+
+    #[test]
+    fn tinted_faces_keep_only_their_own_cylindrical_relief() {
+        use super::*;
+        use solidcraft_viewport::surface::{CylindricalRelief, ReliefFamily};
+
+        let stock = [130, 130, 130, 255];
+        let tint = [80, 110, 220, 255];
+        let mut model = Palette::with_stable(vec![stock; 3]);
+        let first = PaletteIndex(1);
+        let second = PaletteIndex(2);
+        let relief = CylindricalRelief {
+            origin: [0., 0., 0.],
+            axis: [0., 0., 1.],
+            zero: [1., 0., 0.],
+            radius: 15.,
+            band: [3., 23.],
+            depth: 0.3,
+            families: [Some(ReliefFamily { slope: Some(0.58), pitch: 1., phase: 0., half_mouth: 0.3 }), None],
+            recessed: false,
+        };
+        let inverse = CylindricalRelief { recessed: true, ..relief };
+        model.set_cylindrical_relief(first, relief);
+        model.set_cylindrical_relief(first, inverse);
+        model.set_cylindrical_relief(second, inverse);
+        let temporary = model.intern([1, 2, 3, 255]);
+        model.set_cylindrical_relief(temporary, relief);
+
+        let mut highlight = Palette::with_stable(vec![stock; 3]).with_stable_relief_from(&model);
+        assert_eq!(highlight.relief_slots(0, 4).collect::<Vec<_>>(), [first, second]);
+        let one = highlight.tint_relief(first, tint);
+        let two = highlight.tint_relief(second, tint);
+        let smooth = highlight.tint_relief(PaletteIndex(0), tint);
+        assert_ne!(one, two);
+        assert_ne!(smooth, one);
+        assert_ne!(smooth, two);
+        assert_eq!(highlight.get(one), Some(tint));
+        assert_eq!(highlight.get(two), Some(tint));
+        assert_eq!(highlight.relief.get(&one.0).unwrap(), &[relief, inverse]);
+        assert_eq!(highlight.relief.get(&two.0).unwrap(), &[inverse]);
+        assert!(!highlight.relief.contains_key(&smooth.0));
+        assert_eq!(highlight.intern(tint), smooth);
     }
 
     /// A palette at its cap gives no entry of its own: the colour is drawn with the entry it
