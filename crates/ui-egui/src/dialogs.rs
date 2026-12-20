@@ -7950,7 +7950,12 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let frame = crate::ui_kit::Panel::feature_frame(ctx, app.ui.layout, side);
     // OK is offered once the inputs make a feature.
     let has_ok = !matches!(d.kind, Kind::Sketch | Kind::Measure { .. });
+    let knurl_validation = match &d.kind {
+        Kind::Knurl(draft) => draft.validation(&app.session, &d.inputs),
+        _ => Vec::new(),
+    };
     let valid = match &d.kind {
+        Kind::Knurl(_) => knurl_validation.is_empty(),
         Kind::Sketch => false,
         // Nothing picked is an answer too: OK adds no pill.
         Kind::ChatContext => true,
@@ -7960,7 +7965,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         Kind::StepExport { .. } => crate::toolbar::FileAction::Export("step").enabled(app),
         Kind::Split { trim: true, .. } => apply_commands(app, &d).is_ok() && app.preview.error.is_none(),
         // These forms ask the engine for an analytical check before enabling OK.
-        Kind::ShaftSpline(_) | Kind::Knurl(_) => built.unwrap_or_else(|| apply_commands(app, &d).is_ok()),
+        Kind::ShaftSpline(_) => built.unwrap_or_else(|| apply_commands(app, &d).is_ok()),
         // A drawing whose Resolution was just changed is being measured again, and the Simplify
         // distance is still the one fitted at the old resolution: OK waits for the new fit
         // ([`dialogs_insert_drawing::remeasure`]), so it cannot send a distance that does not fit.
@@ -8012,7 +8017,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let fixed_width = manager && !chart_rule;
     let grow_key = egui::Id::unique(("sc_dialog_label_grow", raw_title));
     let label_grow = ctx.data(|data| data.get_temp::<f32>(grow_key)).unwrap_or(0.0).min((vp.width() - t.space_24 - card_width(&d)).max(0.0));
-    let panel = crate::ui_kit::Panel::new(&heading, window_id, anchor, card_room, side, frame);
+    let panel = crate::ui_kit::Panel::new(&heading, window_id, anchor, card_room, side, frame).validation_messages(&knurl_validation);
     let max_width = (edge.x - drag_bounds.left()).max(crate::frame::DIALOG_MIN_W);
     // The configuration table's card is resized by its edges, like the Parameters card (T-693).
     let sized = matches!(d.kind, Kind::Motion(crate::dialogs_motion::Mo::Configurations { .. })).then_some(CONFIGURATIONS_SIZE);
@@ -8177,6 +8182,11 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
             }
         }
         app.viewport.corner_ok = ok_enabled;
+    }
+    if let Kind::Knurl(knurl) = &d.kind
+        && knurl.validation(&app.session, &d.inputs) != knurl_validation
+    {
+        ctx.request_repaint();
     }
     if let Some(r) = app.viewport.dialog_rect {
         crate::scenario::publish_rect("dialog:outer", r);

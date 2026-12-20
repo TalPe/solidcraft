@@ -547,6 +547,38 @@ impl Plan {
     }
 }
 
+/// Circumferential integer closure, independent of band and cutting feasibility.
+#[derive(Clone, Copy, Debug)]
+pub struct PitchFit {
+    /// Rounded number of starts requested around the cylinder.
+    pub count: u32,
+    /// Normal spacing after closure.
+    pub effective_pitch: f64,
+    normal_turn: f64,
+}
+
+impl PitchFit {
+    /// A recommended requested pitch that produces this limit before half-tie rounding.
+    pub fn pitch_for(self, limit: u32) -> f64 {
+        self.normal_turn / f64::from(limit)
+    }
+}
+
+/// Measure the requested angular pitch without running construction or checking profile depth.
+pub fn fit_pitch(radius: f64, pitch: f64, helix: f64) -> Result<PitchFit, Refusal> {
+    let circumference = circumference(radius)?;
+    if !pitch.is_finite() || pitch <= 0.0 || !((0.0..FRAC_PI_2).contains(&helix)) {
+        return Err(Refusal::InvalidSize);
+    }
+    let cos = helix.det_cos();
+    let normal_turn = circumference * cos;
+    let count = (normal_turn / pitch).round();
+    if !(2.0..=f64::from(u32::MAX)).contains(&count) {
+        return Err(Refusal::GrooveLimit);
+    }
+    Ok(PitchFit { count: count as u32, effective_pitch: (circumference / count) * cos, normal_turn })
+}
+
 fn angular_family(
     input: Input,
     circumference: f64,
@@ -565,10 +597,11 @@ fn angular_family(
         ..
     } = input;
     let cos_beta = beta.det_cos();
-    let count = (circumference * cos_beta / pitch).round();
-    if !(2.0..=f64::from(max_grooves)).contains(&count) {
+    let fit = fit_pitch(radius, pitch, beta)?;
+    if fit.count > max_grooves {
         return Err(Refusal::GrooveLimit);
     }
+    let count = f64::from(fit.count);
     let effective = circumference / count;
     let (half_angle, half_width) = if beta == 0.0 {
         let profile = Profile::new(
@@ -621,7 +654,7 @@ fn angular_family(
         count: count as u32,
         phase: wrap(wrap(phase, circumference), effective),
         pitch: effective,
-        normal_pitch: effective * cos_beta,
+        normal_pitch: fit.effective_pitch,
         half_width,
     })
 }

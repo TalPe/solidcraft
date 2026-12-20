@@ -1,0 +1,34 @@
+{
+  "en": {
+    "knurl.validation.band_value": "The offset is {offset} and the band length is {length}. Both must fit within the {height} cylindrical face. Shorten the band or reduce the offset.",
+    "knurl.validation.cosmetic_density_limit": "{requested} cosmetic grooves requested. The current limit is {limit}. Use a pitch of at least {pitch} for this limit.",
+    "knurl.validation.crossing_extent": "This modeled pattern cannot reach a stock rim. Use a partial length with more than {clearance} clearance at each end, or select Cosmetic.",
+    "knurl.validation.crossing_limit": "This band produces {requested} crossings. The current limit is {limit}. Increase the pitch or shorten the band.",
+    "knurl.validation.density_limit": "{requested} grooves requested. The current limit is {limit}. Use a pitch of at least {pitch} for this limit, or try Cosmetic.",
+    "knurl.validation.depth_value": "The depth is {requested}. Enter a depth greater than the modeling tolerance of {limit}.",
+    "knurl.validation.empty_crossings": "The band contains no intersections. Increase its length or adjust the pitch.",
+    "knurl.validation.groove_range_value": "The groove angle is {requested}°. Use an included angle greater than 0° and less than 180°.",
+    "knurl.validation.helix_range": "The helix angle is {requested}°. Use an angle greater than 0° and less than 90°.",
+    "knurl.validation.overlap_values": "Pitch {pitch} and depth {depth} leave too little material between grooves. Increase the pitch or reduce the depth or groove angle.",
+    "knurl.validation.pitch_closure": "Pitch {requested} cannot form a supported groove family. Choose a pitch that produces between 2 and {limit} grooves.",
+    "knurl.validation.pitch_value": "The pitch is {requested}. Enter a positive pitch.",
+    "knurl.validation.ring_limit": "{requested} circumferential grooves requested. The current limit is {limit}. Increase the pitch or shorten the band.",
+    "knurl.validation.wall_values": "Depth {depth} reaches the tolerance zone around the axis of the {radius} radius cylinder. Reduce the depth to leave material at the root."
+  },
+  "he": {
+    "knurl.validation.band_value": "ההיסט הוא {offset} ואורך הפס הוא {length}. שניהם חייבים להיכנס בתוך פני הגליל שאורכם {height}. יש לקצר את הפס או להקטין את ההיסט.",
+    "knurl.validation.cosmetic_density_limit": "התבקשו {requested} חריצים בייצוג חזותי. המגבלה הנוכחית היא {limit}. יש לבחור פסיעה של {pitch} לפחות כדי לעמוד במגבלה.",
+    "knurl.validation.crossing_extent": "הדוגמה הממודלת הזאת אינה יכולה להגיע לשפת הגליל. יש לבחור באורך חלקי ולהשאיר מרווח גדול מ־{clearance} בכל קצה, או לבחור בייצוג חזותי.",
+    "knurl.validation.crossing_limit": "בפס הזה יש {requested} הצטלבויות. המגבלה הנוכחית היא {limit}. יש להגדיל את הפסיעה או לקצר את הפס.",
+    "knurl.validation.density_limit": "התבקשו {requested} חריצים. המגבלה הנוכחית היא {limit}. יש לבחור פסיעה של {pitch} לפחות כדי לעמוד במגבלה, או לבחור בייצוג חזותי.",
+    "knurl.validation.depth_value": "העומק הוא {requested}. יש להזין עומק גדול מסבולת המידול, {limit}.",
+    "knurl.validation.empty_crossings": "אין הצטלבויות בפס. יש להאריך את הפס או לשנות את הפסיעה.",
+    "knurl.validation.groove_range_value": "זווית החריץ היא {requested}°. יש להזין זווית גדולה מ־0° וקטנה מ־180°.",
+    "knurl.validation.helix_range": "זווית הסליל היא {requested}°. יש להזין זווית גדולה מ־0° וקטנה מ־90°.",
+    "knurl.validation.overlap_values": "בפסיעה של {pitch} ובעומק של {depth} נשאר מעט מדי חומר בין החריצים. יש להגדיל את הפסיעה או להקטין את העומק או את זווית החריץ.",
+    "knurl.validation.pitch_closure": "הפסיעה {requested} אינה יוצרת משפחת חריצים נתמכת. יש לבחור פסיעה שיוצרת בין 2 ל־{limit} חריצים.",
+    "knurl.validation.pitch_value": "הפסיעה היא {requested}. יש להזין ערך חיובי.",
+    "knurl.validation.ring_limit": "התבקשו {requested} חריצים היקפיים. המגבלה הנוכחית היא {limit}. יש להגדיל את הפסיעה או לקצר את הפס.",
+    "knurl.validation.wall_values": "עומק של {depth} מגיע לתחום הסבולת סביב ציר הגליל שרדיוסו {radius}. יש להקטין את העומק כדי להשאיר חומר בשורש החריץ."
+  }
+}

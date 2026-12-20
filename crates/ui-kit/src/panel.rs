@@ -318,6 +318,7 @@ pub struct Panel<'a> {
     pub reset_scroll: bool,
     pub joined: Option<super::DockEdges>,
     pub grow_key: Option<egui::Id>,
+    validation_messages: &'a [String],
 }
 
 pub struct WorkspaceOptions<'a> {
@@ -757,7 +758,14 @@ impl<'a> Panel<'a> {
             reset_scroll: false,
             joined: None,
             grow_key: None,
+            validation_messages: &[],
         }
+    }
+
+    /// Pin live validation alongside the feature actions while the fields scroll.
+    pub fn validation_messages(mut self, messages: &'a [String]) -> Self {
+        self.validation_messages = messages;
+        self
     }
 
     /// The edges the card meets the window or a docked surface at (a dialog in the left column):
@@ -1067,8 +1075,27 @@ impl<'a> Panel<'a> {
             }
             let footer_height = if top.is_some() { 0.0 } else { t.form_footer_height };
             let diagram_height = diagram.as_ref().map_or(0.0, |(height, _)| *height);
+            let validation = if self.validation_messages.is_empty() {
+                None
+            } else {
+                let text = self.validation_messages.join("\n");
+                let width = (ui.available_width() - 2.0 * t.space_12).max(1.0);
+                Some(ui.painter().layout(text, crate::type_face::medium(t.font_small), t.form_error, width))
+            };
+            let show_validation = |ui: &mut Ui, galley| {
+                egui::Frame::NONE.inner_margin(egui::Margin::symmetric(t.space_12 as i8, t.space_4 as i8)).show(ui, |ui| {
+                    let label = ui.add(egui::Label::new(galley));
+                    solidcraft_ui_registry::publish_target("dialog:validation", label.rect);
+                });
+            };
+            let validation_height = validation.as_ref().map_or(0.0, |text| text.size().y + 2.0 * t.space_4 + ui.spacing().item_spacing.y);
             let gaps = if pinned { 2.0 } else { 1.0 };
-            let fields_height = (bottom - ui.cursor().top() - footer_height - diagram_height - gaps * ui.spacing().item_spacing.y).max(0.0);
+            let upper = if top.is_some() { validation.clone() } else { None };
+            if let Some(galley) = upper {
+                show_validation(ui, galley);
+            }
+            let reserved = if top.is_none() { validation_height } else { 0.0 };
+            let fields_height = (bottom - ui.cursor().top() - footer_height - diagram_height - reserved - gaps * ui.spacing().item_spacing.y).max(0.0);
             let fields_height = match self.body_height {
                 Some(height) => fields_height.min(height),
                 None => self.body_rows.map_or(fields_height, |rows| fields_height.min(rows * t.control_height + t.space_12 * 2.0)),
@@ -1160,6 +1187,9 @@ impl<'a> Panel<'a> {
                 let action = top.finish(ui, heading.icon, heading.title, &state, valid && !state.applying);
                 super::Container::finish_content(ui, self.positioned_frame(ui.ctx()));
                 return (close, action);
+            }
+            if let Some(galley) = validation {
+                show_validation(ui, galley);
             }
             let corners = self.positioned_frame(ui.ctx()).corner_radius;
             // The spinner sits in the footer's own row, at its side inset and on the buttons' centre

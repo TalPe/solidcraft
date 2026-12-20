@@ -6933,7 +6933,12 @@ mod knurl {
             } = text.into();
             enabled(&mut h, false);
             assert!(commands(&h).is_err(), "{key} = {text}");
-            assert!(h.widget_near("94", "Groove count").is_none(), "{key} = {text}: stale count");
+            match (key, text) {
+                ("pitch", "0.01 mm") => expect_value(&h, "Groove count", "9425"),
+                ("pitch", _) => assert!(h.widget_near("94", "Groove count").is_none(), "{key} = {text}: stale count"),
+                _ => expect_value(&h, "Groove count", "94"),
+            }
+            assert!(scenario::handle_at("dialog:validation").is_some());
         }
 
         h.app.dialog = Some(valid);
@@ -7008,6 +7013,46 @@ mod knurl {
             enabled(&mut h, false);
             assert!(commands(&h).is_err());
         }
+    }
+
+    #[test]
+    fn knurl_refusals_stay_at_the_footer_and_clear_on_valid_input() {
+        let mut h = stock();
+        open_with_preselection(&mut h);
+        let limit = cad_geom::knurl::crossing::MAX_GROOVES;
+        let requested = limit + 7;
+        let turn = std::f64::consts::PI * 30.0 * (std::f64::consts::PI / 6.0).cos();
+        let pitch = turn / f64::from(requested);
+        let knurl = draft(&mut h);
+        knurl.pattern = KnurlPattern::DiamondRaised;
+        knurl.pitch = format!("{pitch:.10} mm");
+        knurl.depth = format!("{:.10} mm", (0.3 * pitch).min(0.3));
+        enabled(&mut h, false);
+        expect_value(&h, "Groove count", &requested.to_string());
+        h.call("ui.resize", json!({"width":1180,"height":780}));
+        h.frames(3);
+        assert!(scenario::handle_at("dialog:validation").is_some(), "validation scrolled away");
+        assert!(scenario::handle_at("dialog:ok").is_some(), "actions scrolled away");
+        let density = |text: &str| text.contains(&requested.to_string()) && text.contains(&limit.to_string());
+        let check = match &dialog(&h).kind {
+            Kind::Knurl(draft) => draft.validation(&h.app.session, &dialog(&h).inputs),
+            _ => unreachable!(),
+        };
+        assert!(check.iter().any(|text| density(text)));
+        assert!(check.iter().any(|text| text.contains("partial length")));
+        draft(&mut h).depth = "16 mm".into();
+        draft(&mut h).angle = "190 deg".into();
+        enabled(&mut h, false);
+        let check = commands(&h).unwrap_err();
+        assert!(check.contains("190") && check.contains("16") && check.contains("tolerance zone"));
+        assert!(density(&check) && check.contains("partial length"));
+        let draft = draft(&mut h);
+        draft.pitch = "1 mm".into();
+        draft.depth = "0.3 mm".into();
+        draft.angle = "90 deg".into();
+        draft.pattern = KnurlPattern::DiagonalRight;
+        enabled(&mut h, true);
+        assert!(scenario::handle_at("dialog:validation").is_none());
     }
 
     #[test]

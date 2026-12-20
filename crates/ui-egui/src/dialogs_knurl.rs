@@ -9,9 +9,9 @@ use crate::{
 };
 use serde_json::{Value, json};
 use solidcraft_engine::{
-    Sel, Session,
-    cmd::{KnurlFace, knurl_face},
-    doc::{Feature, FeatureKind, KnurlReport, expr::Kind as ValueKind, knurl::{KnurlPattern, KnurlRepresentation}},
+    EngineError, Sel, Session,
+    cmd::{KnurlAssessment, KnurlFace, knurl_face},
+    doc::{Feature, FeatureKind, expr::Kind as ValueKind, knurl::{KnurlPattern, KnurlRepresentation}},
 };
 use solidcraft_ui_intent::form::Quantity;
 use std::cell::RefCell;
@@ -100,7 +100,7 @@ impl Knurl {
         let result = state
             .body(body)
             .ok_or_else(|| tr!("knurl.ui.missing_face").to_string())
-            .and_then(|owner| knurl_face(owner, *index).map_err(|error| crate::i18n::tr_engine_error(&error.to_string())));
+            .and_then(|owner| knurl_face(owner, *index).map_err(|error| message(&error)));
         *cached = Some(FaceCheck { revision: session.revision, body: body.clone(), index: *index, language, result: result.clone() });
         result
     }
@@ -142,18 +142,39 @@ impl Knurl {
         params
     }
 
-    fn measure(&self, session: &Session, face: &KnurlFace, params: &Value) -> Result<KnurlReport, String> {
+    fn check(&self, session: &Session, face: &KnurlFace, params: &Value) -> (KnurlAssessment, Vec<String>) {
+        let assessment = face.assess(session, params);
+        let mut issues: Vec<_> = assessment.blocking.iter().map(message).collect();
         if let Some(label) = self.pattern.unavailable_label_key() {
-            return Err(solidcraft_ui_text::tr_by_id(label).into());
+            issues.push(solidcraft_ui_text::tr_by_id(label).into());
         }
-        face.measure(session, params).map_err(|error| crate::i18n::tr_engine_error(&error.to_string()))
+        let mut seen = std::collections::HashSet::with_capacity(issues.len());
+        issues.retain(|issue| seen.insert(issue.clone()));
+        (assessment, issues)
+    }
+
+    pub(crate) fn validation(&self, session: &Session, inputs: &[SelInput]) -> Vec<String> {
+        match self.selected_face(session, inputs) {
+            Ok(face) => self.check(session, &face, &self.params(session, &face)).1,
+            Err(error) => vec![error],
+        }
+    }
+}
+
+fn message(error: &EngineError) -> String {
+    match error {
+        EngineError::BadParams { msg, .. } => msg.clone(),
+        other => crate::i18n::tr_engine_error(&other.to_string()),
     }
 }
 
 pub(crate) fn commands(app: &SolveApp, draft: &Knurl, inputs: &[SelInput]) -> Result<Vec<(String, Value)>, String> {
     let face = draft.selected_face(&app.session, inputs)?;
     let params = draft.params(&app.session, &face);
-    draft.measure(&app.session, &face, &params)?;
+    let (_, issues) = draft.check(&app.session, &face, &params);
+    if !issues.is_empty() {
+        return Err(issues.join("\n"));
+    }
     Ok(vec![(COMMAND.into(), params)])
 }
 
@@ -253,9 +274,10 @@ pub(crate) fn rows(app: &SolveApp, host: &mut impl ToolBody, draft: &mut Knurl, 
         draft.length_initialized |= !draft.length.is_empty();
     }
 
-    let measured = face.and_then(|face| draft.measure(&app.session, &face, &draft.params(&app.session, &face)));
-    let (count, pitch, root) =
-        measured.as_ref().map(|m| (m.groove_count.to_string(), shown(m.effective_pitch), shown(m.root_diameter))).unwrap_or_default();
+    let measured = face.map(|face| draft.check(&app.session, &face, &draft.params(&app.session, &face)).0).unwrap_or_default();
+    let count = measured.groove_count.map_or_else(String::new, |count| count.to_string());
+    let pitch = measured.effective_pitch.map(shown).unwrap_or_default();
+    let root = measured.root_diameter.map(shown).unwrap_or_default();
     host.show([
         Field::content("knurl_calculated", Content::Heading(tr!("knurl.ui.calculated"))),
         Field::value("knurl_count", "knurl.ui.count", &count).target("dialog:knurl_count"),
@@ -263,9 +285,6 @@ pub(crate) fn rows(app: &SolveApp, host: &mut impl ToolBody, draft: &mut Knurl, 
     ]);
     if draft.representation.is_modeled() {
         host.show([Field::value("knurl_root_diameter", "knurl.ui.root_diameter", &root).target("dialog:knurl_root_diameter")]);
-    }
-    if let Err(error) = measured {
-        host.show([Field::error_status("knurl_validation", &error).target("dialog:knurl_validation")]);
     }
     enter
 }
