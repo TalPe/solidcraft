@@ -227,7 +227,7 @@ impl KnurlFace {
         let depth = depth.and_then(|depth| {
             let root = self.cylinder.radius - depth;
             if root <= tolerance {
-                errors.push(wall_error(&session.doc, self.cylinder.radius, depth));
+                errors.push(wall_error(&session.doc, self.cylinder.radius - tolerance, depth));
                 return None;
             }
             view.root_diameter = Some(diameter(root));
@@ -236,28 +236,34 @@ impl KnurlFace {
             }
             Some(depth)
         });
-        let Some((depth, angle)) = depth.zip(angle) else { return view; };
         if fit.is_none() {
             return view;
         }
         if advanced || cosmetic {
             let Some((pattern, pitch, beta, [lo, hi])) = (|| Some((pattern?, pitch?, helix?, band?)))() else { return view; };
-            // Count in the mathematical plan without applying construction budgets so one
-            // refusal does not hide the other family, the crossings or useful readouts.
-            let Some(plan) = collect(Plan::new(Input {
+            // Family and crossing counts describe the periodic layout even when
+            // the requested depth or angle made its relief impossible.
+            let input = |depth, angle| Input {
                 pattern: pattern.mathematical(), radius: self.cylinder.radius, height: self.length,
                 pitch, depth, angle, helix_angle: pattern.uses_helix().then_some(beta), offset: lo, length: hi - lo,
                 phase: 0.0, protected_radius: 0.0, tolerance, max_grooves: u32::MAX, max_intersections: u64::MAX,
-            }).map_err(|error| match error {
-                cad_geom::knurl::Refusal::Land => bad(CMD, localize("knurl.validation.overlap_values", &[
-                    ("pitch", &diagnostic_length(&session.doc, pitch)),
-                    ("depth", &diagnostic_length(&session.doc, depth)),
-                ])),
-                cad_geom::knurl::Refusal::Wall => wall_error(&session.doc, self.cylinder.radius, depth),
-                cad_geom::knurl::Refusal::InvalidSize => validation_error("knurl.validation.size"),
-                other => bad(CMD, other.to_string()),
-            }), errors) else { return view; };
-            view.root_diameter = Some(diameter(plan.root_radius()));
+            };
+            let plan = depth.zip(angle).and_then(|(depth, angle)| {
+                collect(Plan::new(input(depth, angle)).map_err(|error| match error {
+                    cad_geom::knurl::Refusal::Land => bad(CMD, localize("knurl.validation.overlap_values", &[
+                        ("pitch", &diagnostic_length(&session.doc, pitch)),
+                        ("depth", &diagnostic_length(&session.doc, depth)),
+                    ])),
+                    cad_geom::knurl::Refusal::Wall => wall_error(&session.doc, self.cylinder.radius - tolerance, depth),
+                    cad_geom::knurl::Refusal::InvalidSize => validation_error("knurl.validation.size"),
+                    other => bad(CMD, other.to_string()),
+                }), errors)
+            });
+            // A shallow witness has the same grid and does not perform a cut.
+            let plan = plan.or_else(|| {
+                crossing_pattern.then(|| Plan::new(input(2.0 * tolerance, std::f64::consts::FRAC_PI_2)).ok()).flatten()
+            });
+            let Some(plan) = plan else { return view; };
             if let Some(family) = plan.families()[1].filter(|family| family.count() > limit && family.slope().is_none()) {
                 errors.push(bad(CMD, localize("knurl.validation.ring_limit", &[
                     ("requested", &family.count().to_string()), ("limit", &limit.to_string()),
@@ -272,10 +278,10 @@ impl KnurlFace {
                     ("requested", &crossings.to_string()), ("limit", &max_intersections.to_string()),
                 ])));
             }
-        } else if let Some(pitch) = pitch
+        } else if let (Some(pitch), Some(depth), Some(angle)) = (pitch, depth, angle)
             && let Some(profile) = collect(Profile::new(self.cylinder.radius, pitch, depth, angle.to_degrees(), tolerance, u32::MAX).map_err(|error| {
                 match error {
-                    Refusal::Wall => wall_error(&session.doc, self.cylinder.radius, depth),
+                    Refusal::Wall => wall_error(&session.doc, self.cylinder.radius - tolerance, depth),
                     Refusal::Land => bad(CMD, localize("knurl.validation.overlap_values", &[
                         ("pitch", &diagnostic_length(&session.doc, pitch)), ("depth", &diagnostic_length(&session.doc, depth)),
                     ])),
@@ -316,9 +322,10 @@ fn straight_limit(direct: bool) -> u32 {
 
 fn density_error(doc: &solidcraft_doc::Document, fit: PitchFit, limit: u32, cosmetic: bool) -> EngineError {
     let pitch = diagnostic_length(doc, fit.pitch_for(limit));
+    let effective = diagnostic_length(doc, fit.effective_pitch);
     let key = if cosmetic { "knurl.validation.cosmetic_density_limit" } else { "knurl.validation.density_limit" };
     bad(CMD, localize(key, &[
-        ("requested", &fit.count.to_string()), ("limit", &limit.to_string()), ("pitch", &pitch),
+        ("requested", &fit.count.to_string()), ("limit", &limit.to_string()), ("pitch", &pitch), ("effective", &effective),
     ]))
 }
 
@@ -334,9 +341,9 @@ fn expression_error(label: &str, error: &solidcraft_doc::DocError) -> EngineErro
     bad(CMD, localize("knurl.validation.expression", &[("field", tr_by_id(label)), ("reason", &error.to_string())]))
 }
 
-fn wall_error(doc: &solidcraft_doc::Document, radius: f64, depth: f64) -> EngineError {
+fn wall_error(doc: &solidcraft_doc::Document, limit: f64, depth: f64) -> EngineError {
     bad(CMD, localize("knurl.validation.wall_values", &[
-        ("depth", &diagnostic_length(doc, depth)), ("radius", &diagnostic_length(doc, radius)),
+        ("depth", &diagnostic_length(doc, depth)), ("limit", &diagnostic_length(doc, limit)),
     ]))
 }
 
