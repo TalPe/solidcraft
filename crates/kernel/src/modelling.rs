@@ -509,10 +509,19 @@ pub fn chamfer(body: &Body, edges: &[Vec3], distance: f64) -> Result<Body> {
 ///
 /// # Errors
 /// The selected face or dimensions are invalid, or the body cannot be knurled safely.
-pub fn straight_knurl(body: &Body, face: usize, request: crate::KnurlRequest) -> Result<crate::KnurlResult> {
+pub fn straight_knurl(body: &Body, face: usize, mut request: crate::KnurlRequest) -> Result<crate::KnurlResult> {
+    request.geometry = crate::KnurlGeometry::Straight;
+    knurl(body, face, request)
+}
+
+/// Cut the requested geometric pattern on an exact external cylindrical face.
+///
+/// # Errors
+/// The selected stock or dimensions do not admit the requested operation.
+pub fn knurl(body: &Body, face: usize, request: crate::KnurlRequest) -> Result<crate::KnurlResult> {
     crate::result_versions::mark(OpKind::Extrude);
     match which(OpKind::Knurl) {
-        Which::Solidcore => crate::held_kernel::reran(OpKind::Knurl.name(), || Solidcore.straight_knurl(body, face, request)),
+        Which::Solidcore => crate::held_kernel::reran(OpKind::Knurl.name(), || Solidcore.knurl(body, face, request)),
     }
 }
 
@@ -1607,7 +1616,7 @@ mod tests {
         let stock = crate::cylinder(Vec3::ZERO, Vec3::Z, 15.0, 28.0).unwrap();
         let face = (0..stock.face_count()).find(|&i| crate::exact_cylinder_face(&stock, i).is_some_and(|cylinder| !cylinder.internal)).unwrap();
         let foreign = Body::held(std::sync::Arc::new(Elsewhere(hold(stock))));
-        let request = crate::KnurlRequest { pitch: 4.0, depth: 0.2, angle_deg: 90.0, offset: 3.0, length: Some(20.0), reverse: false };
+        let request = crate::KnurlRequest { geometry: crate::KnurlGeometry::Straight, pitch: 4.0, depth: 0.2, angle_deg: 90.0, offset: 3.0, length: Some(20.0), reverse: false };
         let error = straight_knurl(&foreign, face, request).err().expect("foreign stock must be refused");
         assert!(error.to_string().contains("solid owned by the SolidCore kernel"), "{error}");
         assert_eq!(foreign.held_record_reads().map(|(made, _)| made), Some(false));

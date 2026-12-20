@@ -102,6 +102,7 @@ pub mod history;
 pub mod hlr;
 pub mod joint_offset;
 pub mod joint_turn;
+pub mod knurl;
 pub mod label;
 pub mod like_features;
 pub mod line_split;

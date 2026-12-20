@@ -21,10 +21,39 @@ pub enum BoolOp {
     Intersect,
 }
 
-/// Axial V grooves cut into an external cylindrical face. Distances are in millimetres.
+/// Groove geometry produced by the native Knurl operation.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum KnurlGeometry {
+    /// Straight axial V grooves, with circumferential pitch.
+    #[default]
+    Straight,
+    /// One helical family, with normal pitch and an angle to the stock axis.
+    Diagonal {
+        /// A left-handed groove advances clockwise as its axial station increases.
+        left: bool,
+        /// Helix angle in degrees, measured from the cylinder axis at the crest.
+        angle_deg: f64,
+    },
+    /// Two opposite-handed helical families.
+    Diamond {
+        /// Cut only the overlap of the two groove families to form pockets.
+        recessed: bool,
+        /// Common helix angle in degrees, measured from the cylinder axis at the crest.
+        angle_deg: f64,
+    },
+    /// One axial groove family and one circumferential ring family.
+    Cross {
+        /// Cut only the overlap of the axial grooves and circumferential rings.
+        recessed: bool,
+    },
+}
+
+/// Knurl grooves cut into an external cylindrical face. Distances are in millimetres.
 #[derive(Clone, Copy, Debug)]
 pub struct KnurlRequest {
-    /// Requested circumferential pitch at the original cylinder radius.
+    /// The modeled groove arrangement.
+    pub geometry: KnurlGeometry,
+    /// Requested pitch at the stock radius, normal to helical grooves and circumferential otherwise.
     pub pitch: f64,
     /// Radial depth below the original cylindrical surface.
     pub depth: f64,
@@ -38,14 +67,14 @@ pub struct KnurlRequest {
     pub reverse: bool,
 }
 
-/// Result of a straight knurl operation.
+/// Result of a modeled Knurl operation.
 #[derive(Debug)]
 pub struct KnurlResult<B> {
     /// The resulting solid with its topology history.
     pub body: B,
     /// The integer number of grooves around the circumference.
     pub groove_count: u32,
-    /// The circumferential pitch after fitting a whole number of grooves, in millimetres.
+    /// Pitch in the pattern’s pitch convention after fitting a whole number of grooves, in millimetres.
     pub effective_pitch: f64,
     /// Diameter at the groove roots, in millimetres.
     pub root_diameter: f64,
@@ -563,7 +592,7 @@ pub trait Modelling: Backend {
     /// `a` with `b` by `op`. `None` when nothing is left.
     fn boolean(&self, a: &Self::Form, b: &Self::Form, op: BoolOp) -> Result<Option<Self::Form>, Self::Error>;
     /// Cut straight knurl grooves on the cylindrical face at the given canonical B-rep index.
-    fn straight_knurl(&self, body: &Self::Form, face: usize, request: KnurlRequest) -> Result<KnurlResult<Self::Form>, Self::Error>;
+    fn knurl(&self, body: &Self::Form, face: usize, request: KnurlRequest) -> Result<KnurlResult<Self::Form>, Self::Error>;
     /// Constant-radius rounds of the edges nearest `edges`, turning at side edges as `turn` says.
     fn fillet(&self, body: &Self::Form, edges: &[Vec3], radius: f64, turn: FilletTurn) -> Result<Self::Form, Self::Error>;
     /// [`Modelling::fillet`], with the picks whose edges are gone: where some rounds overflow

@@ -195,7 +195,7 @@ impl Backend for Occt {
 }
 
 impl Modelling for Occt {
-    fn straight_knurl(
+    fn knurl(
         &self,
         _body: &Shape,
         _face: usize,

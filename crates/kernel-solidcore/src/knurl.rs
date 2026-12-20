@@ -14,11 +14,13 @@ use solidcore_record::{
     Plane, Region2, Vec2, Vec3,
     brep::{Loop, Surface},
 };
-use solidcraft_kernel_api::{KnurlRequest, KnurlResult};
+use solidcraft_kernel_api::{KnurlGeometry, KnurlRequest, KnurlResult};
 
 use crate::history::{BodyHistory, Change, EdgeOrigin, EdgeProv, FaceOrigin, FaceProv, History, Side};
 use crate::{Body, BoolOp, KernelError, Result};
 
+mod crossing;
+mod diagonal;
 mod direct;
 mod single_skin;
 
@@ -335,6 +337,7 @@ fn clear_band(body: &Body, band: &Band, profile: Profile, range: [f64; 2], toler
 /// The result is returned only after validation and lineage checks succeed.
 pub fn straight(body: &Body, face: usize, ask: Request) -> Result<Knurled> {
     let ask = KnurlRequest {
+        geometry: KnurlGeometry::Straight,
         pitch: ask.pitch,
         depth: ask.depth,
         angle_deg: ask.angle_deg,
@@ -357,7 +360,7 @@ pub fn band_tolerance(body: &Body) -> f64 {
 }
 
 pub(crate) fn routed(body: &Body, face: usize, ask: KnurlRequest) -> Result<KnurlResult<Body>> {
-    crate::guard("straight knurl", || {
+    crate::guard("knurl", || {
         if !supports_stock(body) {
             return Err(invalid("use a solid owned by the SolidCore kernel"));
         }
@@ -378,7 +381,20 @@ pub(crate) fn routed(body: &Body, face: usize, ask: KnurlRequest) -> Result<Knur
         } else {
             body
         };
-        let Knurled { body, groove_count, effective_pitch, root_diameter, .. } = straight_checked(body, face, ask)?;
+        let Knurled { body, groove_count, effective_pitch, root_diameter, .. } = match ask.geometry {
+            KnurlGeometry::Straight => straight_checked(body, face, ask)?,
+            KnurlGeometry::Diagonal { left, angle_deg } => diagonal::build(body, face, ask, left, angle_deg)?,
+            KnurlGeometry::Diamond { recessed, angle_deg } => crossing::build(
+                body, face, ask,
+                if recessed { cad_geom::knurl::Pattern::DiamondRecessed } else { cad_geom::knurl::Pattern::DiamondRaised },
+                Some(angle_deg),
+            )?,
+            KnurlGeometry::Cross { recessed } => crossing::build(
+                body, face, ask,
+                if recessed { cad_geom::knurl::Pattern::CrossRecessed } else { cad_geom::knurl::Pattern::CrossRaised },
+                None,
+            )?,
+        };
         #[cfg(feature = "backend-loopback")]
         let body = if loopback { crate::loopback::hold(crate::loopback::unhold(body)) } else { body };
         Ok(KnurlResult { body, groove_count, effective_pitch, root_diameter })
@@ -387,6 +403,14 @@ pub(crate) fn routed(body: &Body, face: usize, ask: KnurlRequest) -> Result<Knur
 
 fn check_cancelled() -> Result<()> {
     if crate::watch::cancelled() { Err(crate::watch::cancelled_error("knurl")) } else { Ok(()) }
+}
+
+// The admission check needs the B-rep's enclosed volume at the existing
+// measurement accuracy. Integrating area, centroid and inertia is unnecessary.
+fn checked_knurl_volume(body: &Body) -> Result<f64> {
+    crate::smlib_body(body)?
+        .volume(solidcraft_smlib::MEASURE_ACCURACY)
+        .map_err(|error| crate::smlib_error("Knurl volume", error))
 }
 
 fn straight_checked(body: &Body, face: usize, ask: KnurlRequest) -> Result<Knurled> {

@@ -74,6 +74,10 @@ pub fn straight_knurl(_body: &Body, _face: usize, _request: crate::KnurlRequest)
     refused("straight knurl")
 }
 
+pub fn knurl(_body: &Body, _face: usize, _request: crate::KnurlRequest) -> Result<crate::KnurlResult> {
+    refused("straight knurl")
+}
+
 /// `chamfer`, and where a single concave chamfer runs off the flat face it rolls on, that face
 /// carried on.
 ///

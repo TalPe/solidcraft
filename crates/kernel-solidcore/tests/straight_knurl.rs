@@ -2,7 +2,7 @@
 
 use std::f64::consts::TAU;
 
-use cad_geom::det::DetMath;
+use cad_geom::{det::DetMath, vec_geom::Vec3Geom};
 use kernel::history::{BodyHistory, Change, EdgeOrigin, FaceOrigin};
 use kernel::knurl::{Algorithm, Knurled, Request, SideOfGroove, straight};
 use kernel::{Body, BoolOp, FaceSurface, PointClass, boolean, cylinder};
@@ -105,6 +105,17 @@ fn a_cancelled_knurl_leaves_the_stock_unchanged() -> TestResult {
     let error =
         kernel::watch::watching(std::sync::Arc::new(Cancelled), || straight(&stock, face, ask(15.0, 20))).err().ok_or("expected cancellation")?;
     assert!(error.to_string().contains("knurl cancelled"), "{error}");
+    use solidcraft_kernel_api::{KnurlGeometry, KnurlRequest, Modelling};
+    for geometry in [
+        KnurlGeometry::Diagonal { left: true, angle_deg: 30.0 },
+        KnurlGeometry::Diamond { recessed: false, angle_deg: 30.0 },
+        KnurlGeometry::Cross { recessed: true },
+    ] {
+        let request = KnurlRequest { geometry, pitch: 8.0, depth: 0.3, angle_deg: 90.0, offset: 3.0, length: Some(20.0), reverse: false };
+        let refused = kernel::watch::watching(std::sync::Arc::new(Cancelled), || kernel::Solidcore.knurl(&stock, face, request))
+            .err().ok_or("expected cancellation for the advanced pattern")?;
+        assert!(refused.to_string().contains("knurl cancelled"), "{refused}");
+    }
     assert_eq!(serde_json::to_vec(stock.record())?, original);
     Ok(())
 }
@@ -392,4 +403,254 @@ fn export_and_measure_when_requested() -> TestResult {
         println!("{name} {times:?} seconds, {} faces, STEP volume {after:.9}", body.face_count());
     }
     Ok(())
+}
+
+fn diagonal_request(left: bool, count: u32, degrees: f64, offset: f64, length: Option<f64>) -> solidcraft_kernel_api::KnurlRequest {
+    use solidcraft_kernel_api::{KnurlGeometry, KnurlRequest};
+    KnurlRequest {
+        geometry: KnurlGeometry::Diagonal { left, angle_deg: degrees },
+        pitch: TAU * 15.0 * degrees.to_radians().det_cos() / f64::from(count),
+        depth: 0.3,
+        angle_deg: 90.0,
+        offset,
+        length,
+        reverse: false,
+    }
+}
+
+#[test]
+fn diagonal_interior_grooves_keep_complete_rims_and_match_analytic_volume() -> TestResult {
+    use solidcraft_kernel_api::Modelling;
+    let stock = stock()?;
+    let face = wall(&stock, 15.0)?;
+    for (count, degrees, removed) in [(6, 30.0, 12.301771843), (67, 45.0, 166.712601345), (82, 30.0, 168.124215194), (100, 30.0, 205.029530725)] {
+        for left in [false, true] {
+            let result = kernel::Solidcore.knurl(&stock, face, diagonal_request(left, count, degrees, 3.0, Some(20.0)))?;
+            assert_eq!(result.groove_count, count);
+            assert_eq!(result.body.lumps()?.len(), 1);
+            let change = stock.volume_at(1e-7).ok_or("stock volume")? - result.body.volume_at(1e-7).ok_or("knurl volume")?;
+            assert!((change - removed).abs() < 1e-6);
+            preserved_face(&stock, &result.body, (0..stock.face_count()).find(|&i| i != face).ok_or("stock cap")?)?;
+            let history = result.body.history().ok_or("native diagonal ancestry")?;
+            history.check(&result.body, &[&stock])?;
+            let native = kernel::decode_native_body(&kernel::encode_native_body(&result.body)?)?;
+            assert_eq!(native.record(), result.body.record());
+            assert_eq!(native.history(), result.body.history());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn diagonal_cap_bands_and_rigid_stock() -> TestResult {
+    use solidcraft_kernel_api::Modelling;
+    let original = stock()?;
+    let stock = kernel::transform(&original, Vec3::new(7., -4., 11.), Vec3::ZERO, Vec3::X, 0.37)?;
+    let face = wall(&stock, 15.0)?;
+    for (offset, length) in [(0.0, None), (0.0, Some(20.0)), (8.0, Some(20.0)), (3.0, Some(20.0))] {
+        for left in [false, true] {
+            let result = kernel::Solidcore.knurl(&stock, face, diagonal_request(left, 6, 30.0, offset, length))?;
+            assert_eq!(result.groove_count, 6);
+            assert!(result.body.validity().is_empty());
+            assert_eq!(result.body.lumps()?.len(), 1);
+            let restored = kernel::step_import(&kernel::step_export(&[&result.body], "Diagonal band")?)?;
+            assert_eq!(restored.bodies.len(), 1);
+            let imported = &restored.bodies[0].body;
+            assert!(imported.validity().is_empty());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn diagonal_material_follows_the_signed_helix_and_the_requested_root() -> TestResult {
+    use solidcore_record::brep::Surface;
+    use solidcraft_kernel_api::Modelling;
+    let body = stock()?;
+    let face = wall(&body, 15.0)?;
+    let Surface::Cylinder { frame, .. } = &body.record().faces[face].surface else {
+        return Err("missing analytical stock frame".into());
+    };
+    let origin = Vec3::from(frame.origin);
+    let x = Vec3::from(frame.x_axis);
+    let y = Vec3::from(frame.y_axis);
+    let axis = x.cross(y);
+    let point = |r, z, angle: f64| origin + axis * z + (x * angle.det_cos() + y * angle.det_sin()) * r;
+    for left in [false, true] {
+        let count = 12;
+        let band = diagonal_request(left, count, 30.0, 3.0, Some(20.0));
+        let knurled = kernel::Solidcore.knurl(&body, face, band)?.body;
+        let sign = if left { -1.0 } else { 1.0 };
+        let advance = sign * (std::f64::consts::PI / 6.0).det_tan() / 15.0;
+        for z in [4.0, 11.0, 22.0] {
+            for groove in 0..count {
+                let theta = f64::from(groove) * TAU / f64::from(count) + advance * (z - 3.0);
+                assert_eq!(body_class(&knurled, point(14.71, z, theta))?, PointClass::Outside);
+                assert_eq!(body_class(&knurled, point(14.69, z, theta))?, PointClass::Inside);
+                let land = theta + 0.5 * TAU / f64::from(count);
+                assert_eq!(body_class(&knurled, point(14.99, z, land))?, PointClass::Inside);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn diagonal_keeps_both_stock_rims_available_for_blends() -> TestResult {
+    use solidcraft_kernel_api::Modelling;
+    let stock = stock()?;
+    let wall = wall(&stock, 15.0)?;
+    for left in [false, true] {
+        let result = kernel::Solidcore.knurl(&stock, wall, diagonal_request(left, 12, 30.0, 3.0, Some(20.0)))?;
+        for cap in (0..stock.face_count()).filter(|&face| face != wall) {
+            preserved_face(&stock, &result.body, cap)?;
+        }
+        let picks = [Vec3::new(15.0, 0.0, 0.0), Vec3::new(0.0, 15.0, 28.0)];
+        for pick in picks {
+            let bevel = kernel::chamfer(&result.body, &[pick], 0.4)?;
+            let round = kernel::fillet(&result.body, &[pick], 0.4)?;
+            assert!(kernel::validity(&bevel).ok());
+            assert!(kernel::validity(&round).ok());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn crossing_knurl_removal_matches_raised_and_recessed_plans() -> TestResult {
+    use cad_geom::knurl::{Input, Pattern, Plan};
+    use solidcraft_kernel_api::{KnurlGeometry, KnurlRequest, Modelling};
+    let stock = stock()?;
+    let face = wall(&stock, 15.0)?;
+    for (pattern, geometry, helix_angle) in [
+        (Pattern::CrossRaised, KnurlGeometry::Cross { recessed: false }, None),
+        (Pattern::CrossRecessed, KnurlGeometry::Cross { recessed: true }, None),
+        (Pattern::DiamondRaised, KnurlGeometry::Diamond { recessed: false, angle_deg: 30.0 }, Some(30.0_f64.to_radians())),
+        (Pattern::DiamondRecessed, KnurlGeometry::Diamond { recessed: true, angle_deg: 30.0 }, Some(30.0_f64.to_radians())),
+    ] {
+        let plan = Plan::new(Input {
+            pattern,
+            radius: 15.0,
+            height: 28.0,
+            pitch: 8.0,
+            depth: 0.3,
+            angle: std::f64::consts::FRAC_PI_2,
+            helix_angle,
+            offset: 3.0,
+            length: 20.0,
+            phase: 0.0,
+            protected_radius: 0.0,
+            tolerance: 2e-5,
+            max_grooves: 24,
+            max_intersections: 400,
+        })?;
+        let result = kernel::Solidcore.knurl(
+            &stock,
+            face,
+            KnurlRequest { geometry, pitch: 8.0, depth: 0.3, angle_deg: 90.0, offset: 3.0, length: Some(20.0), reverse: false },
+        )?;
+        assert_eq!(result.body.lumps()?.len(), 1);
+        assert!(result.body.validity().is_empty());
+        assert_eq!(result.groove_count, plan.families()[0].ok_or("missing primary family")?.count());
+        let volume = crossing_reference_volume(pattern);
+        let actual = stock.volume_at(1e-7).ok_or("stock volume")? - result.body.volume_at(1e-7).ok_or("knurled volume")?;
+        assert!((actual - volume).abs() < 0.002, "{pattern:?} removed {actual}, independent quadrature {volume}");
+        for cap in (0..stock.face_count()).filter(|&index| index != face) {
+            preserved_face(&stock, &result.body, cap)?;
+        }
+        let restored = kernel::step_import(&kernel::step_export(&[&result.body], "Intersecting Knurl")?)?;
+        let [restored] = restored.bodies.as_slice() else { return Err("STEP lost its single solid".into()) };
+        assert!(restored.closed && kernel::validity(&restored.body).ok());
+        let step_volume = restored.body.volume_at(1e-7).ok_or("STEP volume")?;
+        assert!((step_volume - result.body.volume_at(1e-7).ok_or("knurl volume")?).abs() < 0.002);
+    }
+    Ok(())
+}
+
+#[test]
+fn advanced_knurl_rebuild_preserves_rims_and_retires_changed_groove_roles() -> TestResult {
+    use solidcraft_kernel_api::{KnurlGeometry, KnurlRequest, Modelling};
+    let cases = [
+        KnurlGeometry::Diagonal { left: true, angle_deg: 30.0 },
+        KnurlGeometry::Diagonal { left: false, angle_deg: 30.0 },
+        KnurlGeometry::Diamond { recessed: false, angle_deg: 30.0 },
+        KnurlGeometry::Diamond { recessed: true, angle_deg: 30.0 },
+        KnurlGeometry::Cross { recessed: false },
+        KnurlGeometry::Cross { recessed: true },
+    ];
+    let inputs = [stock()?, cylinder(Vec3::ZERO, Vec3::Z, 17.0, 28.0)?];
+    for geometry in cases {
+        let build = |stock: &Body, radius| -> TestResult<Vec<usize>> {
+            let face = wall(stock, radius)?;
+            let ask = KnurlRequest { geometry, pitch: 8.0, depth: 0.3, angle_deg: 90.0, offset: 3.0, length: Some(20.0), reverse: false };
+            let result = kernel::Solidcore.knurl(stock, face, ask)?;
+            assert!((result.root_diameter - (2.0 * radius - 0.6)).abs() < 1e-10);
+            for cap in (0..stock.face_count()).filter(|&index| index != face) {
+                preserved_face(stock, &result.body, cap)?;
+            }
+            let history = result.body.history().ok_or("missing rebuild history")?;
+            history.check(&result.body, &[stock])?;
+            let roles = history
+                .faces
+                .iter()
+                .flat_map(|face| &face.origins)
+                .filter_map(|origin| match origin {
+                    FaceOrigin::Profile { segment } => Some(*segment),
+                    _ => None,
+                })
+                .collect();
+            Ok(roles)
+        };
+        let before = build(&inputs[0], 15.0)?;
+        let after = build(&inputs[1], 17.0)?;
+        assert!(!before.is_empty() && !after.is_empty(), "{geometry:?}");
+        assert!(before.iter().all(|role| !after.contains(role)), "retargeted groove role in {geometry:?}");
+    }
+    Ok(())
+}
+
+// Integrate the area removed on successive coaxial cylindrical shells.
+// Every width comes from the flank rays. The intersection is an exact product
+// for rings and an integrated periodic interval overlap for opposite helices.
+fn crossing_reference_volume(pattern: cad_geom::knurl::Pattern) -> f64 {
+    use cad_geom::knurl::Pattern;
+    let radius = 15.0;
+    let root = 14.7;
+    let length = 20.0;
+    let circumference = TAU * radius;
+    let diamond = matches!(pattern, Pattern::DiamondRaised | Pattern::DiamondRecessed);
+    let recessed = matches!(pattern, Pattern::DiamondRecessed | Pattern::CrossRecessed);
+    let beta = if diamond { std::f64::consts::PI / 6.0 } else { 0.0 };
+    let advance = 2.0 * beta.det_tan();
+    let starts = (circumference * beta.det_cos() / 8.0).round();
+    let period = circumference / starts;
+    let half = (1.0_f64.det_hypot(root / radius * beta.det_tan())).det_atan();
+    let depth_step = (radius - root) / 16_384.0;
+    (0..16_384)
+        .map(|i| {
+            let r = root + (f64::from(i) + 0.5) * depth_step;
+            let width = 2.0 * radius * (half - (root / r * half.det_sin()).det_asin());
+            let angular_area = starts * width * length;
+            let (combined, overlap) = if diamond {
+                let drift = length * advance;
+                let cycles = (drift / period).floor();
+                let rest = drift - cycles * period;
+                let front = rest.min(width);
+                let back = (rest - (period - width)).max(0.0);
+                let integral = cycles * width * width + front * (width - front / 2.0) + back * back / 2.0;
+                (2.0 * angular_area, starts * integral / advance)
+            } else {
+                let ring_width = r - root;
+                let covered: f64 = (-1..=(length / period).ceil() as i32)
+                    .map(|j| {
+                        let center = (f64::from(j) + 0.5) * period;
+                        ((center + ring_width).min(length) - (center - ring_width).max(0.0)).max(0.0)
+                    })
+                    .sum();
+                (angular_area + circumference * covered, starts * width * covered)
+            };
+            let removed = if recessed { overlap } else { combined - overlap };
+            removed * (r / radius) * depth_step
+        })
+        .sum()
 }
