@@ -19,10 +19,14 @@ use solidcraft_kernel_api::{KnurlGeometry, KnurlRequest, KnurlResult};
 use crate::history::{BodyHistory, Change, EdgeOrigin, EdgeProv, FaceOrigin, FaceProv, History, Side};
 use crate::{Body, BoolOp, KernelError, Result};
 
+mod cross_direct;
 mod crossing;
 mod diagonal;
 mod direct;
 mod single_skin;
+
+pub use solidcore_ops::knurl::cross::{ring_clearance as cross_ring_clearance};
+pub use solidcore_ops::knurl::cross::{MAX_GROOVES as CROSS_DIRECT_LIMIT, MAX_INTERSECTIONS as CROSS_DIRECT_INTERSECTIONS, MIN_ANGULAR_GROOVES as CROSS_DIRECT_MIN_ANGULAR};
 
 pub const DIRECT_LIMIT: u32 = 500;
 pub const CUT_LIMIT: u32 = 100;
@@ -352,6 +356,34 @@ pub fn straight(body: &Body, face: usize, ask: Request) -> Result<Knurled> {
 /// loopback form. A foreign held body would need a backend-defined mapping.
 pub fn supports_stock(body: &Body) -> bool {
     body.held_body().is_none() || body.own().is_some()
+}
+
+/// Stock shape accepted by the direct cylindrical construction.
+pub enum CylindricalStock {
+    /// Clear cylindrical stock with two disk caps.
+    Solid,
+    /// A coaxial tube with annular caps.
+    Hollow {
+        /// Radius of the through bore, in millimetres.
+        bore_radius: f64,
+    },
+}
+
+/// Classify the same complete rim-and-cap topology used by modeled admission.
+/// This is a structural inspection and performs no cuts or full-body validation.
+pub fn cylindrical_stock(body: &Body, face: usize) -> Option<CylindricalStock> {
+    if !supports_stock(body) || body.is_surface() || body.is_mesh() || body.shell_count() != 1 || body.material_region_count() != 1 {
+        return None;
+    }
+    let body = body.own().unwrap_or(body);
+    let tolerance = band_tolerance(body);
+    let cylinder = crate::topo::exact_cylinder_face(body, face).filter(|cylinder| !cylinder.internal)?;
+    let band = cylinder_band(body, face, tolerance, &cylinder)?;
+    let stock = simple_stock(body, &band, tolerance)?;
+    Some(match stock.bore {
+        Some(bore) => CylindricalStock::Hollow { bore_radius: bore.radius },
+        None => CylindricalStock::Solid,
+    })
 }
 
 /// Axial-band and groove construction tolerance, shared with the Desktop form.

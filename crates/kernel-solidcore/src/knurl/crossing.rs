@@ -5,6 +5,7 @@
 use std::f64::consts::TAU;
 
 use cad_geom::knurl::{Family, Input, Pattern, Plan, crossing as cuts};
+use solidcore_ops::knurl::cross as direct;
 use solidcore_ops::sweep::{Curve, ScrewSweepOptions, ScrewWalls};
 
 use super::*;
@@ -23,31 +24,55 @@ pub(super) fn build(body: &Body, face: usize, ask: KnurlRequest, pattern: Patter
     let tolerance = band_tolerance(body);
     let band = cylinder_band(body, face, tolerance, &cylinder)
         .ok_or_else(|| invalid("the selected cylinder must have two complete coaxial circular rims"))?;
-    if simple_stock(body, &band, tolerance).is_none_or(|s| s.bore.is_some()) {
-        return Err(invalid("intersecting knurling requires clear solid cylindrical stock"));
-    }
+    let stock = simple_stock(body, &band, tolerance)
+        .filter(|stock| stock.bore.is_none())
+        .ok_or_else(|| invalid("intersecting knurling requires clear solid cylindrical stock"))?;
     let [lo, hi] = axial_band(band.height, ask.offset, ask.length.unwrap_or(band.height), ask.reverse, tolerance)
         .map_err(|_| invalid("offset and length must fit within the cylindrical face"))?;
-    if lo <= 0.0 || hi >= band.height {
+    let reaches_rim = lo <= 0.0 || hi >= band.height;
+    let make_plan = |max_grooves, max_intersections| {
+        Plan::new(Input {
+            pattern,
+            radius: band.radius,
+            height: band.height,
+            pitch: ask.pitch,
+            depth: ask.depth,
+            angle: ask.angle_deg.to_radians(),
+            helix_angle: helix.map(f64::to_radians),
+            offset: lo,
+            length: hi - lo,
+            phase: 0.0,
+            protected_radius: 0.0,
+            tolerance,
+            max_grooves,
+            max_intersections,
+        })
+    };
+    let legacy = make_plan(cuts::MAX_GROOVES, cuts::MAX_INTERSECTIONS);
+    if matches!(pattern, Pattern::CrossRaised | Pattern::CrossRecessed) && (reaches_rim || legacy.is_err()) {
+        let plan = make_plan(direct::MAX_GROOVES, direct::MAX_INTERSECTIONS).map_err(|error| invalid(error.to_string()))?;
+        match direct::admit(pattern, plan, tolerance) {
+            direct::Admission::Ready => {
+                drop(planning);
+                return super::cross_direct::build(body, &band, &stock, plan, pattern, ask.angle_deg.to_radians(), tolerance);
+            }
+            direct::Admission::ClippedRing => {
+                return Err(invalid("a circumferential groove crosses a band end; adjust the pitch, depth or band length"));
+            }
+            direct::Admission::Empty => return Err(invalid("the band needs at least one intersection of the groove families")),
+            direct::Admission::WideSector => {
+                return Err(invalid(format!(
+                    "direct Cross knurling needs at least {} angular grooves; decrease the pitch or use an interior band",
+                    direct::MIN_ANGULAR_GROOVES
+                )));
+            }
+            direct::Admission::Density => return Err(invalid("the Cross pattern exceeds the direct construction density")),
+        }
+    }
+    if reaches_rim {
         return Err(invalid("leave an axial collar at both ends for intersecting knurling"));
     }
-    let plan = Plan::new(Input {
-        pattern,
-        radius: band.radius,
-        height: band.height,
-        pitch: ask.pitch,
-        depth: ask.depth,
-        angle: ask.angle_deg.to_radians(),
-        helix_angle: helix.map(f64::to_radians),
-        offset: lo,
-        length: hi - lo,
-        phase: 0.0,
-        protected_radius: 0.0,
-        tolerance,
-        max_grooves: cuts::MAX_GROOVES,
-        max_intersections: cuts::MAX_INTERSECTIONS,
-    })
-    .map_err(|e| invalid(e.to_string()))?;
+    let plan = legacy.map_err(|e| invalid(e.to_string()))?;
     let [Some(first), Some(second)] = plan.families() else { return Err(invalid("missing crossing families")) };
     if plan.intersection_count() == 0 {
         return Err(invalid("the band needs at least one intersection of the groove families"));

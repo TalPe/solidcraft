@@ -703,3 +703,72 @@ fn crossing_reference_volume(pattern: cad_geom::knurl::Pattern) -> f64 {
         })
         .sum()
 }
+
+#[test]
+fn direct_cross_layouts_rebuild_on_rotated_stock_and_round_trip() -> TestResult {
+    use solidcraft_kernel_api::{KnurlGeometry, KnurlRequest, Modelling};
+    let radius = 5.0;
+    for (height, offset, length) in [(6.0, 0.0, None), (10.0, 2.0, Some(6.0))] {
+        let original = cylinder(Vec3::ZERO, Vec3::Z, radius, height)?;
+        let stock = kernel::transform(&original, Vec3::new(7., -4., 11.), Vec3::ZERO, Vec3::X, 0.37)?;
+        let face = wall(&stock, radius)?;
+        for (recessed, expected) in [(false, 26.491919999), (true, 6.552652351)] {
+            let request = KnurlRequest {
+                geometry: KnurlGeometry::Cross { recessed },
+                pitch: 1.0,
+                depth: 0.3,
+                angle_deg: 90.0,
+                offset,
+                length,
+                reverse: false,
+            };
+            let result = kernel::Solidcore.knurl(&stock, face, request)?;
+            assert_eq!(result.groove_count, 31);
+            assert_eq!(result.body.lumps()?.len(), 1);
+            assert!(kernel::validity(&result.body).ok());
+            let history = result.body.history().ok_or("missing Cross history")?;
+            history.check(&result.body, &[&stock])?;
+            if recessed || length.is_some() {
+                for cap in (0..stock.face_count()).filter(|&i| i != face) {
+                    preserved_face(&stock, &result.body, cap)?;
+                }
+            }
+            // Independent radial layer integral of the angular and ring widths.
+            let before = stock.volume_at(1e-8).ok_or("stock volume")?;
+            let after = result.body.volume_at(1e-8).ok_or("Cross volume")?;
+            assert!((before - after - expected).abs() < 1e-6, "unexpected Cross removal {}", before - after);
+            let repeat = kernel::Solidcore.knurl(&stock, face, request)?;
+            assert_eq!(repeat.body.record(), result.body.record());
+            assert_eq!(repeat.body.history(), result.body.history());
+            let native = kernel::decode_native_body(&kernel::encode_native_body(&result.body)?)?;
+            assert_eq!(native.record(), result.body.record());
+            assert_eq!(native.history(), result.body.history());
+            let step = kernel::step_import(&kernel::step_export(&[&result.body], "Direct Cross")?)?;
+            let [part] = step.bodies.as_slice() else { return Err("STEP must contain one solid".into()) };
+            assert!(part.closed && kernel::validity(&part.body).ok());
+            assert!((part.body.volume_at(1e-8).ok_or("STEP volume")? - after).abs() < 1e-6);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn direct_cross_refuses_rings_cut_by_band_end() -> TestResult {
+    use solidcraft_kernel_api::{KnurlGeometry, KnurlRequest, Modelling};
+    let stock = cylinder(Vec3::ZERO, Vec3::Z, 5.0, 5.6)?;
+    let face = wall(&stock, 5.0)?;
+    for recessed in [false, true] {
+        let request = KnurlRequest {
+            geometry: KnurlGeometry::Cross { recessed },
+            pitch: 1.0,
+            depth: 0.3,
+            angle_deg: 90.0,
+            offset: 0.0,
+            length: None,
+            reverse: false,
+        };
+        let err = kernel::Solidcore.knurl(&stock, face, request).err().ok_or("a clipped ring should be refused")?;
+        assert!(err.to_string().contains("circumferential groove crosses a band end"));
+    }
+    Ok(())
+}

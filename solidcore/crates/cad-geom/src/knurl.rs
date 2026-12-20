@@ -4,6 +4,7 @@
 //! original cylindrical crest. The shallow and deep regions describe ideal sharp
 //! subtractive profiles. They do not specify a rolling tool or certify a standard.
 
+pub mod cross_direct;
 pub mod crossing;
 pub mod diagonal;
 pub mod marking;

@@ -1,5 +1,7 @@
 //! Direct topology of a single helical knurl family on clear cylindrical stock.
 
+pub mod cross;
+
 use cad_geom::knurl::{Plan, diagonal as geom};
 use solidcore::{
     eval::geometry::Curve as KernelCurve,
