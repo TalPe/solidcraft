@@ -1449,6 +1449,11 @@ fn build_scene(
         .flatten()
         .collect();
     let mut thread_budget = crate::cosmetic_threads::Budget::default();
+    let mut knurl_budget = crate::cosmetic_threads::Budget::default();
+    let mut knurl_marks = std::collections::HashMap::<&str, Vec<_>>::new();
+    for mark in &st.knurl_marks {
+        knurl_marks.entry(mark.body.as_str()).or_default().push(mark);
+    }
     // Where the section cuts each closed solid body, by its mesh in `sc.meshes`: their hatches.
     let mut cuts: Vec<(usize, u64, Vec<(Vec3, Vec3)>)> = Vec::new();
     // A body at 0% display opacity (`browser.opacity`) is not drawn, so it is not meshed for it.
@@ -1568,6 +1573,16 @@ fn build_scene(
             && all_faces_opaque.unwrap_or_else(|| s.doc.face_colors(body).iter().all(|(_, l)| l.opacity >= 0.999))
         {
             for (a, b) in crate::cosmetic_threads::segments_with_budget(body, &mesh, &st.threads, &mut thread_budget) {
+                sc.lines.push(SceneLine { points: vec![a, b], color: p.edge, alpha: 1.0, width: 0.85, on_top: false, motion_slot });
+            }
+        }
+        if knurl_budget.available()
+            && shown >= solidcraft_viewport::SEE_THROUGH
+            && s.doc.model_body_opacity(body) >= 0.999
+            && let Some(marks) = knurl_marks.get(body.name.as_str())
+            && all_faces_opaque.unwrap_or_else(|| s.doc.face_colors(body).iter().all(|(_, l)| l.opacity >= 0.999))
+        {
+            for [a, b] in crate::cosmetic_threads::knurl_segments(body, &mesh, marks, &mut knurl_budget) {
                 sc.lines.push(SceneLine { points: vec![a, b], color: p.edge, alpha: 1.0, width: 0.85, on_top: false, motion_slot });
             }
         }

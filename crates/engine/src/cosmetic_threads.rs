@@ -4,8 +4,8 @@ use solidcraft_geom::prelude::*;
 use std::collections::HashMap;
 
 use cad_values::Vec3;
-use solidcraft_doc::{ModelBody, ThreadInfo};
-use solidcraft_geom::Mesh;
+use solidcraft_doc::{KnurlMark, ModelBody, ThreadInfo};
+use solidcraft_geom::{Mesh, MeshIndex};
 
 /// Shared upper bound for cosmetic strokes in one viewport/snapshot scene.
 pub const MAX_SCENE_SEGMENTS: usize = 65_536;
@@ -167,6 +167,57 @@ pub fn segments_with_budget(body: &ModelBody, mesh: &Mesh, threads: &[ThreadInfo
                 }
             }
         }
+    }
+    out
+}
+
+/// Project a body's schematic Knurl strokes onto the triangles actually shown.
+pub fn knurl_segments(
+    body: &ModelBody, mesh: &Mesh, marks: &[&KnurlMark], budget: &mut Budget,
+) -> Vec<[Vec3; 2]> {
+    if marks.is_empty() || body.body.is_mesh() || !budget.spend(mesh.triangles.len()) {
+        return Vec::new();
+    }
+    let index = MeshIndex::triangles_only(mesh);
+    let mut surfaces = HashMap::new();
+    let mut out = Vec::new();
+    for mark in marks {
+        if !budget.available() {
+            break;
+        }
+        let limit = budget.strokes.min(8192);
+        let begin = out.len();
+        let mut matches = HashMap::new();
+        let mut project = |point| {
+            let (origin, direction) = mark.display_ray(point)?;
+            let (distance, triangle) = index.raycast_bounded(mesh, origin, direction, &mut budget.work).ok().flatten()?;
+            let face = *mesh.tri_face.get(triangle)?;
+            let matched = if let Some(&matched) = matches.get(&face) {
+                matched
+            } else {
+                if !surfaces.contains_key(&face) && !budget.spend((face as usize).saturating_add(1)) {
+                    return None;
+                }
+                let surface = surfaces.entry(face).or_insert_with(|| {
+                    solidcraft_kernel::guard("cosmetic knurl surface", || Ok(solidcraft_kernel::face_surface(&body.body, face as usize)))
+                        .ok().flatten()
+                });
+                let matched = match *surface {
+                    Some(solidcraft_kernel::FaceSurface::Cylinder { origin, axis, radius }) => mark.matches_cylinder(origin, axis.vec(), radius),
+                    _ => false,
+                };
+                matches.insert(face, matched);
+                matched
+            };
+            matched.then_some(origin + direction * distance)
+        };
+        let strokes = mark.segments(limit);
+        for [a, b] in strokes {
+            if let (Some(a), Some(b)) = (project(a), project(b)) {
+                out.push([a, b]);
+            }
+        }
+        budget.strokes -= out.len() - begin;
     }
     out
 }

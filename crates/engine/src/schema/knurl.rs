@@ -4,7 +4,7 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
-use solidcraft_doc::knurl::KnurlPattern;
+use solidcraft_doc::knurl::{KnurlPattern, KnurlRepresentation};
 use solidcraft_ui_text::{format as localize, tr_by_id};
 
 use super::check::whole;
@@ -25,13 +25,20 @@ pub struct KnurlParams {
     #[serde(default, deserialize_with = "deserialize_pattern")]
     #[schemars(schema_with = "pattern_schema")]
     pub pattern: KnurlPattern,
-    /// Straight: requested circumferential pitch along the original radius.
+    /// Whether to model the grooves or show cosmetic markings. Default: modeled.
+    #[serde(default)]
+    #[schemars(schema_with = "representation_schema")]
+    pub representation: KnurlRepresentation,
+    /// Requested circumferential pitch for Straight, or normal pitch for a helical pattern.
     pub pitch: LengthExpr,
     /// Radial depth below the original cylindrical surface.
     pub depth: LengthExpr,
     /// Included V-groove profile angle. Default: 90 degrees.
     #[serde(default)]
     pub angle: Option<AngleExpr>,
+    /// Helix angle measured from the stock axis. Defaults to 30° for helical patterns.
+    #[serde(default)]
+    pub helix_angle: Option<AngleExpr>,
     /// Axial offset from the first end of the cylindrical face. Default: zero.
     #[serde(default)]
     pub offset: Option<LengthExpr>,
@@ -43,6 +50,10 @@ pub struct KnurlParams {
     pub full_length: bool,
     #[serde(flatten, deserialize_with = "feature_common")]
     pub common: FeatureCommon,
+}
+
+fn representation_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({ "type": "string", "enum": ["modeled", "cosmetic"], "default": "modeled" })
 }
 
 fn pattern_schema(_: &mut SchemaGenerator) -> Schema {
@@ -93,8 +104,9 @@ pub struct KnurlResult {
     pub feature: FeatureResult,
     /// Whole number of grooves around the cylinder.
     pub groove_count: u32,
-    /// Circumferential pitch in mm after fitting a whole number of grooves.
+    /// Effective pitch in mm in the pattern's pitch convention.
     pub effective_pitch: f64,
-    /// Diameter in mm at the bottom of the grooves.
-    pub root_diameter: f64,
+    /// Diameter in mm at the bottom of modeled grooves.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub root_diameter: Option<f64>,
 }

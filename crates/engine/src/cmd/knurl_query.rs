@@ -109,7 +109,7 @@ impl KnurlFace {
     ///
     /// Apply also checks stock topology, wall clearance and construction validity.
     pub fn measure(&self, session: &Session, params: &Value) -> Result<KnurlReport> {
-        pattern_from_params(params)?;
+        let pattern = pattern_from_params(params)?;
         let pitch = length(session, &req_expr(CMD, params, "pitch")?, "knurl.ui.pitch")?;
         if pitch <= 0.0 {
             return Err(validation_error("knurl.validation.positive_pitch"));
@@ -132,6 +132,40 @@ impl KnurlFace {
         let tolerance = band_tolerance(&self.stock);
         let [lo, hi] = axial_band(self.length, offset, band_length.unwrap_or(self.length), false, tolerance)
             .map_err(|_| validation_error("knurl.validation.axial_extent"))?;
+        use solidcraft_doc::knurl::KnurlPattern;
+        let cosmetic = params.get("representation").and_then(Value::as_str) == Some("cosmetic");
+        if pattern != KnurlPattern::Straight || cosmetic {
+            use cad_geom::knurl::{Input, Plan, crossing, diagonal};
+            let crossing_pattern = matches!(pattern, KnurlPattern::DiamondRaised | KnurlPattern::DiamondRecessed | KnurlPattern::CrossRaised | KnurlPattern::CrossRecessed);
+            if !cosmetic && !self.direct_stock {
+                return Err(validation_error("knurl.validation.advanced_stock"));
+            }
+            if !cosmetic && crossing_pattern && (lo == 0.0 || hi == self.length) {
+                return Err(validation_error("knurl.validation.rim_clearance"));
+            }
+            let beta = if pattern.uses_helix() {
+                let beta = optional_expr(params, "helix_angle", CMD)?.unwrap_or_else(|| Expr::new("30 deg"));
+                Some(session.doc.eval(&beta, Kind::Angle).map_err(|error| expression_error("knurl.ui.helix_angle", &error))?)
+            } else { None };
+            let plan = Plan::new(Input {
+                pattern: pattern.mathematical(),
+                radius: self.cylinder.radius,
+                height: self.length,
+                pitch,
+                depth,
+                angle: angle.to_radians(),
+                helix_angle: beta,
+                offset: lo,
+                length: hi - lo,
+                phase: 0.0,
+                protected_radius: 0.0,
+                tolerance,
+                max_grooves: if cosmetic { 500 } else if crossing_pattern { crossing::MAX_GROOVES } else { diagonal::MAX_GROOVES },
+                max_intersections: if cosmetic { 65_536 } else { crossing::MAX_INTERSECTIONS },
+            }).map_err(|error| bad(CMD, error.to_string()))?;
+            let [Some(family), _] = plan.families() else { return Err(validation_error("knurl.validation.size")) };
+            return Ok(KnurlReport { groove_count: family.count(), effective_pitch: family.normal_pitch(), root_diameter: diameter(plan.root_radius()) });
+        }
         let full = lo == 0.0 && hi == self.length;
         let interior = lo > 0.0 && hi < self.length;
         if !interior && self.stock.face_count() > 4 {

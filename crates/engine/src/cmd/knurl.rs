@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 use solidcraft_doc::expr::Kind;
-use solidcraft_doc::knurl::KnurlPattern;
+use solidcraft_doc::knurl::{KnurlPattern, KnurlRepresentation};
 use solidcraft_doc::{BodyName, Expr, FacePick, FeatureKind};
 
 use super::CommandSpec;
@@ -25,7 +25,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         })
         .contract(&CONTRACT)
         .output(output_schema_for::<KnurlResult>)
-        .params("face: point [x,y,z] in mm or name from model.faces; body?: body name; pattern?: straight (default); pitch, depth: length expressions; angle?: included V-groove profile angle expression (default 90 deg); offset?: axial length expression (default 0); length: axial length expression, or full_length: true for the entire cylinder with zero offset. Returns groove_count, effective_pitch and root_diameter (mm)."),
+        .params("face: point [x,y,z] in mm or name from model.faces; body?: body name; pattern?: a registered Knurl identifier (default straight); representation?: modeled (default) or cosmetic; pitch, depth: length expressions; helix_angle?: angle to the cylinder axis for helical patterns (default 30 deg); angle?: included V-groove profile angle expression (default 90 deg); offset?: axial length expression (default 0); length: axial length expression, or full_length: true for the entire cylinder with zero offset. Returns groove_count and effective_pitch (mm), plus root_diameter (mm) for modeled Knurl."),
 ];
 
 pub(super) fn pattern_from_params(params: &Value) -> Result<KnurlPattern> {
@@ -39,10 +39,22 @@ fn knurl(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(CMD, issue.message));
     }
     let pattern = pattern_from_params(p)?;
+    let representation: KnurlRepresentation = p.get("representation").cloned().map(serde_json::from_value).transpose()
+        .map_err(|error| bad(CMD, format!("representation: {error}")))?.unwrap_or_default();
     let pick = p.get("face").ok_or_else(|| bad(CMD, "`face` is required: give a point or a face name from model.faces"))?;
     let pitch = req_expr(CMD, p, "pitch")?;
     let depth = req_expr(CMD, p, "depth")?;
     let angle = super::features::optional_expr(p, "angle", CMD)?.unwrap_or_else(|| Expr::new("90 deg"));
+    let helix_angle = super::features::optional_expr(p, "helix_angle", CMD)?;
+    if let Some(helix) = &helix_angle {
+        if !pattern.uses_helix() {
+            return Err(bad(CMD, "helix_angle is only available for helical patterns"));
+        }
+        let value = s.doc.eval(helix, Kind::Angle).map_err(|error| bad(CMD, format!("helix_angle: {error}")))?;
+        if !(0.0 < value && value < std::f64::consts::FRAC_PI_2) {
+            return Err(bad(CMD, "helix_angle must be greater than 0 and less than 90 degrees"));
+        }
+    }
     let offset = super::features::optional_expr(p, "offset", CMD)?.unwrap_or_else(|| Expr::new("0 mm"));
     let length = super::features::optional_expr(p, "length", CMD)?;
     let full_length = p.get("full_length").and_then(Value::as_bool).unwrap_or(false);
@@ -71,14 +83,16 @@ fn knurl(s: &mut Session, p: &Value) -> Result<Value> {
     let _local = crate::frames::local_geometry();
     let face = FacePick(super::face::face_ref(s, pick, Some(&owner.name), CMD)?);
     let body = BodyName(owner.definition_name().to_owned());
-    let mut out = add_feature_local(s, p, FeatureKind::Knurl { body, face, pattern, pitch, depth, angle, offset, length })?;
+    let mut out = add_feature_local(s, p, FeatureKind::Knurl { body, face, pattern, representation, helix_angle, pitch, depth, angle, offset, length })?;
     if !s.construct_only {
         let id = out.get("feature").and_then(Value::as_u64).ok_or_else(|| EngineError::Internal(CMD.into(), "missing Knurl feature id".into()))?;
         let state = s.model.state();
         let metrics = state.knurl_reports.get(&id).ok_or_else(|| EngineError::Internal(CMD.into(), "missing Knurl measurements".into()))?;
         out["groove_count"] = json!(metrics.groove_count);
         out["effective_pitch"] = json!(metrics.effective_pitch);
-        out["root_diameter"] = json!(metrics.root_diameter);
+        if representation.is_modeled() {
+            out["root_diameter"] = json!(metrics.root_diameter);
+        }
     }
     Ok(out)
 }
