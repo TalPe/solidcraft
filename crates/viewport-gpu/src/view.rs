@@ -2569,6 +2569,9 @@ struct PaletteGpu {
 /// Bytes of one palette texel.
 const PALETTE_TEXEL: u32 = 8;
 
+// Absolute atlas addresses are stored in float texels and loaded as integers.
+const MAX_RELIEF_TEXEL_ROWS: u32 = (1u32 << f32::MANTISSA_DIGITS) / PALETTE_WIDTH;
+
 /// The material texture for `rows` palette rows of materials (`MATERIAL_TEXEL_ROWS` texel rows each).
 fn material_texture(device: &wgpu::Device, rows: u32, relief_rows: u32) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
@@ -2613,11 +2616,18 @@ fn material_bytes(
 }
 
 /// Palette rows that hold materials (at least one, for the texture's sake).
-fn material_rows(palette: &Palette) -> u32 {
-    // Once a relief atlas follows the regular material rows, every valid
-    // palette entry needs its ordinary material texels before those of the atlas.
-    let needed = if palette.relief.is_empty() { palette.materials.len() } else { palette.len() };
-    u32::try_from(needed.div_ceil(PALETTE_WIDTH as usize)).unwrap_or(1).max(1)
+fn material_rows(palette: &Palette, max_texture_rows: u32) -> (u32, bool) {
+    let rows_for = |len: usize| u32::try_from(len.div_ceil(PALETTE_WIDTH as usize)).unwrap_or(u32::MAX).max(1);
+    let maximum = (max_texture_rows / MATERIAL_TEXEL_ROWS).max(1);
+    let ordinary = rows_for(palette.materials.len()).min(maximum);
+    let extended = rows_for(palette.len()).max(ordinary);
+    // Where a device cannot fit the relief after the full indexed palette,
+    // preserve the ordinary material addressing and do not allocate the atlas.
+    if !palette.relief.is_empty() && extended < maximum.min(MAX_RELIEF_TEXEL_ROWS / MATERIAL_TEXEL_ROWS) {
+        (extended, true)
+    } else {
+        (ordinary, false)
+    }
 }
 
 fn relief_atlas(palette: &Palette, first_row: u32, max_rows: u32) -> (std::collections::BTreeMap<u32, u32>, Vec<[f32; 4]>) {
@@ -2711,9 +2721,14 @@ impl PaletteGpu {
             wgpu::Extent3d { width: PALETTE_WIDTH, height: rows, depth_or_array_layers: 1 },
         );
         let view = texture.create_view(&Default::default());
-        let material_rows = material_rows(&palette);
+        let maximum_rows = device.limits().max_texture_dimension_2d;
+        let (material_rows, relief_enabled) = material_rows(&palette, maximum_rows);
         let first_relief_row = MATERIAL_TEXEL_ROWS * material_rows;
-        let (relief_addresses, relief) = relief_atlas(&palette, first_relief_row, device.limits().max_texture_dimension_2d);
+        let (relief_addresses, relief) = if relief_enabled {
+            relief_atlas(&palette, first_relief_row, maximum_rows.min(MAX_RELIEF_TEXEL_ROWS))
+        } else {
+            (Default::default(), Vec::new())
+        };
         let relief_rows = u32::try_from(relief.len() / PALETTE_WIDTH as usize).unwrap_or(0);
         let materials = material_texture(device, material_rows, relief_rows);
         write_materials(queue, &materials, palette.materials(), &relief_addresses, 0, material_rows, written);
@@ -2757,7 +2772,7 @@ impl PaletteGpu {
             return;
         }
         let rows = palette_rows(&palette);
-        if rows != self.rows || material_rows(&palette) != self.material_rows || self.palette.relief != palette.relief {
+        if rows != self.rows || material_rows(&palette, device.limits().max_texture_dimension_2d).0 != self.material_rows || self.palette.relief != palette.relief {
             *self = PaletteGpu::new(device, queue, uniform, bgl, palette, written);
             return;
         }
