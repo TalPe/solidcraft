@@ -23,6 +23,8 @@ impl Rgb {
 }
 
 pub struct SceneMesh {
+    /// Lighting-only cylindrical bands keyed by the carried B-rep face.
+    pub relief: Vec<(u32, crate::surface::CylindricalRelief)>,
     pub mesh: Arc<Mesh>,
     pub color: Rgb,
     /// Faces in colours of their own: (B-rep face index, colour, the finish the face is drawn
@@ -55,6 +57,7 @@ impl SceneMesh {
     /// A solid body in `color`, with no face of its own look.
     pub fn solid(mesh: Arc<Mesh>, color: Rgb) -> SceneMesh {
         SceneMesh {
+            relief: Vec::new(),
             mesh,
             color,
             face_colors: Vec::new(),

@@ -171,12 +171,14 @@ fn finish_h(i: u32, hatch: u32) -> u32 {
 struct Turn {
     at: vec4<f32>,
     along: vec3<f32>,
+    relief: u32,
 }
 
 fn turn_of(i: u32) -> Turn {
     let at = material_at(i);
-    if (at.y + 3u >= textureDimensions(pbr_materials).y) { return Turn(vec4<f32>(0.0), vec3<f32>(0.0)); }
-    return Turn(textureLoad(pbr_materials, at + vec2<u32>(0u, 2u), 0), textureLoad(pbr_materials, at + vec2<u32>(0u, 3u), 0).xyz);
+    if (at.y + 3u >= textureDimensions(pbr_materials).y) { return Turn(vec4<f32>(0.0), vec3<f32>(0.0), 0u); }
+    let direction = textureLoad(pbr_materials, at + vec2<u32>(0u, 3u), 0);
+    return Turn(textureLoad(pbr_materials, at + vec2<u32>(0u, 2u), 0), direction.xyz, u32(direction.w));
 }
 
 /// A palette entry's colour bytes as byte/255 (the old Unorm8x4 conversion, bit for bit).
@@ -214,6 +216,7 @@ struct TOut {
     // sphere about it; 0 for every vertex shader that gives none), and its direction.
     @location(6) @interpolate(flat) turn_at: vec4<f32>,
     @location(7) @interpolate(flat) turn_along: vec3<f32>,
+    @location(8) @interpolate(flat) relief: vec2<u32>,
 };
 
 /// A built triangle's vertex: its value word is an f32's bits, or all ones for none
@@ -247,6 +250,7 @@ fn tri_vertex(local: vec3<f32>, n: vec3<f32>, c: u32) -> TOut {
     let t = turn_of(c);
     o.turn_at = vec4<f32>(placed_by(m, t.at.xyz), t.at.w);
     o.turn_along = turned_by(m, t.along);
+    o.relief = vec2<u32>(t.relief, m);
     return o;
 }
 
@@ -1315,13 +1319,78 @@ fn finished(i: TOut, n: vec3<f32>, visibility: f32, base: vec4<f32>) -> vec4<f32
 /// [`lit`] in a colour of its own: a whole highlighted body is lit in its colour lifted by the
 /// hover amount, or in the selection colour, from the model's own plan triangles. `finish`: an
 /// opaque face, which takes its material finish (`finished`) where the viewport shows them.
+// Compact per-face bands follow the original material texels. Only the newest
+// band's relief applies where feature bands overlap.
+fn relief_texel(index: u32) -> vec4<f32> {
+    return textureLoad(pbr_materials, vec2<u32>(index & 2047u, index >> 11u), 0);
+}
+
+fn groove_normal_gradient(family: vec4<f32>, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, depth: f32) -> vec3<f32> {
+    if (family.y == 0.0 || family.w <= 0.0) {
+        return vec3<f32>(0.0);
+    }
+    let axis = select(vec2<f32>(0.0, 1.0), vec2<f32>(1.0, -family.x), family.y > 0.0);
+    let pitch = abs(family.y);
+    let phase = dot(uv, axis) - family.z;
+    let delta = phase - pitch * floor(phase / pitch + 0.5);
+    if (abs(delta) >= family.w) {
+        return vec3<f32>(0.0);
+    }
+    let angle = 3.141592653589793 * delta / family.w;
+    let frequency = (abs(dot(dx, axis)) + abs(dot(dy, axis))) / pitch;
+    let filtered = 1.0 - smoothstep(0.2, 0.85, frequency);
+    let tilt = -0.42 * depth * sin(angle) * filtered / family.w;
+    return vec3<f32>(1.0 + cos(angle), tilt * axis);
+}
+
+fn relief_normal(i: TOut, normal: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>) -> vec3<f32> {
+    let first = i.relief.x;
+    if (first == 0u) {
+        return normal;
+    }
+    let motion = i.relief.y;
+    let count = u32(relief_texel(first + 5u).z);
+    for (var index = 0u; index < count; index++) {
+        let at = first + index * 6u;
+        let origin = relief_texel(at);
+        let lower = relief_texel(at + 1u);
+        let upper = relief_texel(at + 2u);
+        let axis = turned_by(motion, lower.xyz);
+        let relative = i.wp - placed_by(motion, origin.xyz);
+        let z = dot(relative, axis);
+        if (z < lower.w || z > upper.w) {
+            continue;
+        }
+        let zero = turned_by(motion, upper.xyz);
+        let quarter = cross(axis, zero);
+        let angular = vec2<f32>(dot(relative, zero), dot(relative, quarter));
+        let uv = vec2<f32>(atan2(angular.y, angular.x) * origin.w, z - lower.w);
+        // Use derivatives of the Cartesian chart to filter without an angular
+        // branch cut. No normal or shading decision moves a vertex.
+        let tangent = (angular.x * quarter - angular.y * zero) * origin.w / max(dot(angular, angular), 1e-16);
+        let du = vec2<f32>(dot(dx, tangent), dot(dx, axis));
+        let dv = vec2<f32>(dot(dy, tangent), dot(dy, axis));
+        let opt = relief_texel(at + 5u);
+        let a = groove_normal_gradient(relief_texel(at + 3u), uv, du, dv, opt.x);
+        let b = groove_normal_gradient(relief_texel(at + 4u), uv, du, dv, opt.x);
+        let choose_a = select(a.x >= b.x, a.x <= b.x, opt.y > 0.5);
+        let gradient = select(b.yz, a.yz, choose_a);
+        let side = cross(axis, normal);
+        let tangent_normal = side * inverseSqrt(max(dot(side, side), 1e-16));
+        return normalize(normal + tangent_normal * gradient.x + axis * gradient.y);
+    }
+    return normal;
+}
+
 fn lit_color(i: TOut, visibility: f32, base: vec4<f32>, finish: bool) -> vec4<f32> {
+    let dx = dpdx(i.wp);
+    let dy = dpdy(i.wp);
     // A zero normal marks flat colour (selection fills, translucent planes).
     if (length(i.n) < 0.5) {
         return out_color(base);
     }
     let v = normalize(u.back.xyz);
-    var n = normalize(i.n);
+    var n = relief_normal(i, normalize(i.n), dx, dy);
     if (dot(n, v) < 0.0) { n = -n; }
     if u.product_lights_meta.x>0.0 {
         var radiance=vec3<f32>(0.0);

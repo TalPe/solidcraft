@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use cad_values::Vec3;
 use solidcraft_doc::{KnurlMark, ModelBody, ThreadInfo};
 use solidcraft_geom::Mesh;
+use solidcraft_viewport::surface::CylindricalRelief;
 
 /// Shared upper bound for cosmetic strokes in one viewport/snapshot scene.
 pub const MAX_SCENE_SEGMENTS: usize = 65_536;
@@ -171,17 +172,14 @@ pub fn segments_with_budget(body: &ModelBody, mesh: &Mesh, threads: &[ThreadInfo
     out
 }
 
-/// Shade cosmetic Knurl with the same display surface in the live scene and snapshots.
-pub fn knurl_mesh(body: &ModelBody, mesh: &Mesh, marks: &[&KnurlMark], budget: &mut Budget) -> Option<Mesh> {
-    if marks.is_empty() || body.body.is_mesh() || !budget.spend(mesh.triangle_count()) {
+fn knurl_carriers<'a>(
+    body: &ModelBody, faces: impl IntoIterator<Item = u32>, marks: &[&'a KnurlMark], budget: &mut Budget,
+) -> Option<Vec<(u32, &'a KnurlMark)>> {
+    if marks.is_empty() || body.body.is_mesh() {
         return None;
     }
     let mut carriers = Vec::new();
-    let mut counts = std::collections::BTreeSet::new();
-    for &face in &mesh.tri_face {
-        counts.insert(face);
-    }
-    for index in counts {
+    for index in faces {
         if !budget.spend((index as usize).saturating_add(marks.len()).saturating_add(1)) {
             return None;
         }
@@ -191,12 +189,29 @@ pub fn knurl_mesh(body: &ModelBody, mesh: &Mesh, marks: &[&KnurlMark], budget: &
         if !solidcraft_kernel::exact_cylinder_face(&body.body, index as usize).is_some_and(|face| !face.internal) {
             continue;
         }
-        carriers.extend(marks.iter().filter(|mark| mark.matches_cylinder(origin, axis.vec(), radius))
-            .filter_map(|mark| mark.relief().map(|(plan, chart)| (index, plan, chart))));
+        carriers.extend(marks.iter().copied().filter(|mark| mark.matches_cylinder(origin, axis.vec(), radius)).map(|mark| (index, mark)));
     }
+    Some(carriers)
+}
+
+/// Shade cosmetic Knurl on a CPU-rendered view of the surface.
+pub fn knurl_mesh(body: &ModelBody, mesh: &Mesh, marks: &[&KnurlMark], budget: &mut Budget) -> Option<Mesh> {
+    if !budget.spend(mesh.triangle_count()) {
+        return None;
+    }
+    let faces: std::collections::BTreeSet<_> = mesh.tri_face.iter().copied().collect();
+    let carriers: Vec<_> = knurl_carriers(body, faces, marks, budget)?.into_iter()
+        .filter_map(|(index, mark)| mark.relief().map(|(plan, chart)| (index, plan, chart))).collect();
     let result = cad_geom::knurl::marking::relief_mesh(mesh, &carriers, budget.work.min(450_000))?;
     budget.work -= result.triangle_count();
     Some(result)
+}
+
+/// Pass the analytically fitted display parameters for each exact carrier into a GPU scene.
+pub fn knurl_relief(body: &ModelBody, marks: &[&KnurlMark], budget: &mut Budget) -> Vec<(u32, CylindricalRelief)> {
+    let faces = (0..body.body.face_count()).filter_map(|index| u32::try_from(index).ok());
+    let Some(carriers) = knurl_carriers(body, faces, marks, budget) else { return Vec::new(); };
+    carriers.into_iter().filter_map(|(index, mark)| mark.relief_shader_data().map(|relief| (index, relief))).collect()
 }
 
 fn trim(a: Vec3, b: Vec3, t: &ThreadInfo) -> Option<(Vec3, Vec3)> {

@@ -4386,6 +4386,10 @@ fn body_scene(
     // more than once that look the same share its slots: a slot per face of every placement
     // filled the palette (`MAX_PALETTE`) at a hundred placements of a large assembly, and the
     // rest were drawn in one grey, without edges.
+    let mut knurl_marks = std::collections::HashMap::<&str, Vec<_>>::new();
+    for mark in &st.knurl_marks {
+        knurl_marks.entry(mark.body.as_str()).or_default().push(mark);
+    }
     let mut copy_keys: std::collections::HashMap<(usize, u64, bool), String> = std::collections::HashMap::new();
     let keyed: Vec<_> = shown
         .iter()
@@ -4406,7 +4410,7 @@ fn body_scene(
                 .placed_definition()
                 // A copy drawn finer than the others (zoomed in on) is drawn from its own plan, in
                 // its face slots: shared, they would name no motion, and a joint drag would leave it.
-                .filter(|_| repeated_copy(app, b) && refined(app, b).is_none())
+                .filter(|_| repeated_copy(app, b) && refined(app, b).is_none() && !knurl_marks.contains_key(b.name.as_str()))
                 .map(|definition| (definition, at_display_key(look_key(scene_doc, b, &appearance.faces, colored), display)));
             let slots = match copy {
                 Some((definition, look)) => {
@@ -4443,10 +4447,6 @@ fn body_scene(
     sc.defer_block_edges = shaded && edges && !hidden_edges && !markers && instances.edges.is_none();
     let mut thread_budget = solidcraft_engine::cosmetic_threads::Budget::default();
     let mut knurl_budget = solidcraft_engine::cosmetic_threads::Budget::default();
-    let mut knurl_marks = std::collections::HashMap::<&str, Vec<_>>::new();
-    for mark in &st.knurl_marks {
-        knurl_marks.entry(mark.body.as_str()).or_default().push(mark);
-    }
     for (b, (faded, identity, slots, copy, triangle_edge)) in shown.into_iter().zip(keyed) {
         // What an Isolate hid, shown as its edges: faint edges, no faces, never from a plan or an
         // instance (whose faces those draw).
@@ -4486,13 +4486,19 @@ fn body_scene(
                 sc.line(a.to_f32(), c.to_f32(), slots.edge, 0.85, false);
             }
         }
-        let relief = if shaded && !faded && !wire && resolved.opacity * display >= 0.999
+        let mut relief = None;
+        let mut procedural_relief = Vec::new();
+        if shaded && !faded && !wire && resolved.opacity * display >= 0.999
             && resolved.face_looks.values().all(|look| look.opacity >= 0.999)
             && let Some(marks) = knurl_marks.get(b.name.as_str())
         {
-            let mesh = drawn_mesh(app, b);
-            solidcraft_engine::cosmetic_threads::knurl_mesh(b, &mesh, marks, &mut knurl_budget).map(std::sync::Arc::new)
-        } else { None };
+            if app.viewport.gpu.is_some() {
+                procedural_relief = solidcraft_engine::cosmetic_threads::knurl_relief(b, marks, &mut knurl_budget);
+            } else {
+                let mesh = drawn_mesh(app, b);
+                relief = solidcraft_engine::cosmetic_threads::knurl_mesh(b, &mesh, marks, &mut knurl_budget).map(std::sync::Arc::new);
+            }
+        }
         // Ghost Frame Members: see-through in the plain body colour, whatever its appearance.
         let ghosted = !faded && (frame_ghosted(app, b) || assemble_ghosted(app, b));
         let base = if ghosted { tk.body } else { resolved.component.or(resolved.body).unwrap_or(tk.body) };
@@ -4576,6 +4582,18 @@ fn body_scene(
                 made
             }
         };
+        let has_procedural_relief = !procedural_relief.is_empty();
+        if has_procedural_relief {
+            let palette = std::sync::Arc::make_mut(&mut sc.palette);
+            for (face, relief) in procedural_relief {
+                if let Some(&entry) = face_colors.get(face as usize)
+                    && entry == slots.face(face as usize)
+                    && entry != slots.body
+                {
+                    palette.set_cylindrical_relief(entry, relief);
+                }
+            }
+        }
         let closed = b.is_closed();
         let class = plan_class(app, &face_classes);
         // A Thickness analysis colours the faces by a value at each position of the mesh it
@@ -4618,7 +4636,7 @@ fn body_scene(
         // It is drawn from its own triangles: an instance draws its mesh's shared edges, which
         // every copy of that mesh shares.
         let no_edges = !wire && s.doc.edgeless_bodies.contains(&b.name);
-        let instanced = if on_gpu || wire || no_edges || thickness.is_some() || relief.is_some() {
+        let instanced = if on_gpu || wire || no_edges || thickness.is_some() || relief.is_some() || has_procedural_relief {
             None
         } else if face_looks.is_empty() {
             instances.place(b, slots.instance, edge_colours, look, oit, slots.motion)

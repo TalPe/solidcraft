@@ -522,3 +522,50 @@ mod tests {
         }
     }
 }
+
+/// A periodic lighting profile on one existing cylindrical face.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CylindricalRelief {
+    pub origin: [f32; 3],
+    pub axis: [f32; 3],
+    pub zero: [f32; 3],
+    pub radius: f32,
+    pub band: [f32; 2],
+    pub depth: f32,
+    pub families: [Option<ReliefFamily>; 2],
+    pub recessed: bool,
+}
+
+/// Groove shape in the developed surface's coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ReliefFamily {
+    pub slope: Option<f32>,
+    pub pitch: f32,
+    pub phase: f32,
+    pub half_mouth: f32,
+}
+
+impl CylindricalRelief {
+    /// Keep the coordinates and material decision in one compact atlas record.
+    pub fn texels(self) -> [[f32; 4]; 6] {
+        let [a, b, c] = self.origin;
+        let [x, y, z] = self.axis;
+        let [i, j, k] = self.zero;
+        let packing = |family: Option<ReliefFamily>| {
+            family.map_or([0.; 4], |f| [
+                f.slope.unwrap_or_default(),
+                if f.slope.is_some() { f.pitch } else { -f.pitch },
+                f.phase,
+                f.half_mouth,
+            ])
+        };
+        [
+            [a, b, c, self.radius],
+            [x, y, z, self.band[0]],
+            [i, j, k, self.band[1]],
+            packing(self.families[0]),
+            packing(self.families[1]),
+            [self.depth, f32::from(self.recessed as u8), 0.0, 0.0],
+        ]
+    }
+}

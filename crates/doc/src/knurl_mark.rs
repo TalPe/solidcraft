@@ -103,6 +103,27 @@ impl KnurlMark {
         Some((self.plan().ok()?, chart))
     }
 
+    /// Fit the material's analytic cylindrical response to the current feature.
+    pub fn relief_shader_data(&self) -> Option<solidcraft_viewport::surface::CylindricalRelief> {
+        use solidcraft_viewport::surface::{CylindricalRelief, ReliefFamily};
+        let plan = self.plan().ok()?;
+        Some(CylindricalRelief {
+            origin: self.frame.origin.to_f32(),
+            axis: self.frame.normal().to_f32(),
+            zero: self.frame.x.to_f32(),
+            radius: self.radius as f32,
+            band: plan.band().map(|z| z as f32),
+            depth: self.depth as f32,
+            families: plan.families().map(|family| family.map(|f| ReliefFamily {
+                slope: f.slope().map(|slope| slope as f32),
+                pitch: f.circumferential_pitch().unwrap_or_else(|| f.normal_pitch()) as f32,
+                phase: f.phase() as f32,
+                half_mouth: f.mouth_half_width() as f32,
+            })),
+            recessed: matches!(self.pattern, KnurlPattern::DiamondRecessed | KnurlPattern::CrossRecessed),
+        })
+    }
+
     /// Sample schematic strokes on the marked cylinder, subject to the caller's display limit.
     pub fn segments(&self, limit: usize) -> Vec<[Vec3; 2]> {
         let Ok(plan) = self.plan() else { return Vec::new() };

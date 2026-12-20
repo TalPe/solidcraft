@@ -110,6 +110,7 @@ pub struct Palette {
     /// PBR materials by palette index ([`Material`]); entries past its end, or with no
     /// material, are not PBR. Only the product preview has any.
     materials: Vec<Material>,
+    relief: std::collections::BTreeMap<u32, Vec<solidcraft_viewport::surface::CylindricalRelief>>,
 }
 
 /// An opaque PBR surface for the entry of the same index: its linear base colour, metallic
@@ -176,7 +177,7 @@ impl Material {
 impl Palette {
     /// A palette whose entries are all stable (the model scene's body/face slots).
     pub fn with_stable(entries: Vec<[u8; 4]>) -> Palette {
-        Palette { stable_len: entries.len(), entries, lookup: Default::default(), hatches: Vec::new(), motions: Vec::new(), materials: Vec::new() }
+        Palette { stable_len: entries.len(), entries, ..Palette::default() }
     }
 
     /// This palette with each entry's motion slot by index (entries past `motions` have none).
@@ -259,6 +260,13 @@ impl Palette {
         }
         if let Some(slot) = self.materials.get_mut(at) {
             *slot = material;
+        }
+    }
+
+    /// Add a lighting-only cylindrical band to a face's palette entry in timeline order.
+    pub fn set_cylindrical_relief(&mut self, entry: PaletteIndex, relief: solidcraft_viewport::surface::CylindricalRelief) {
+        if (entry.0 as usize) < self.entries.len() {
+            self.relief.entry(entry.0).or_default().push(relief);
         }
     }
 
@@ -2533,6 +2541,7 @@ struct PaletteGpu {
     /// The PBR materials ([`Material`]): `MATERIAL_TEXEL_ROWS` texel rows for each palette row that has any.
     materials: wgpu::Texture,
     material_rows: u32,
+    relief_addresses: std::collections::BTreeMap<u32, u32>,
     bind: wgpu::BindGroup,
     rows: u32,
 }
@@ -2541,10 +2550,10 @@ struct PaletteGpu {
 const PALETTE_TEXEL: u32 = 8;
 
 /// The material texture for `rows` palette rows of materials (`MATERIAL_TEXEL_ROWS` texel rows each).
-fn material_texture(device: &wgpu::Device, rows: u32) -> wgpu::Texture {
+fn material_texture(device: &wgpu::Device, rows: u32, relief_rows: u32) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some("sc_materials"),
-        size: wgpu::Extent3d { width: PALETTE_WIDTH, height: MATERIAL_TEXEL_ROWS * rows.max(1), depth_or_array_layers: 1 },
+        size: wgpu::Extent3d { width: PALETTE_WIDTH, height: MATERIAL_TEXEL_ROWS * rows.max(1) + relief_rows, depth_or_array_layers: 1 },
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
@@ -2556,14 +2565,25 @@ fn material_texture(device: &wgpu::Device, rows: u32) -> wgpu::Texture {
 
 /// Palette rows `first..last` of `materials` as the material texture's texels: for each palette
 /// row, one texel row per entry of [`Material::texels`].
-fn material_bytes(materials: &[Material], first: u32, last: u32) -> Vec<u8> {
+fn material_bytes(
+    materials: &[Material],
+    relief: &std::collections::BTreeMap<u32, u32>,
+    first: u32,
+    last: u32,
+) -> Vec<u8> {
     let width = PALETTE_WIDTH as usize;
     let mut out = Vec::with_capacity((last - first) as usize * MATERIAL_TEXEL_ROWS as usize * width * 16);
     for row in first..last {
         for half in 0..MATERIAL_TEXEL_ROWS as usize {
             for col in 0..width {
-                let texels = materials.get(row as usize * width + col).map_or(Default::default(), Material::texels);
-                for v in texels[half] {
+                let index = row as usize * width + col;
+                let mut texel = materials.get(index).map_or(Default::default(), Material::texels)[half];
+                if half == 3
+                    && let Some(&address) = relief.get(&(index as u32))
+                {
+                    texel[3] = address as f32;
+                }
+                for v in texel {
                     out.extend_from_slice(&v.to_le_bytes());
                 }
             }
@@ -2573,13 +2593,42 @@ fn material_bytes(materials: &[Material], first: u32, last: u32) -> Vec<u8> {
 }
 
 /// Palette rows that hold materials (at least one, for the texture's sake).
-fn material_rows(materials: &[Material]) -> u32 {
-    u32::try_from(materials.len().div_ceil(PALETTE_WIDTH as usize)).unwrap_or(1).max(1)
+fn material_rows(palette: &Palette) -> u32 {
+    // Once a relief atlas follows the regular material rows, every valid
+    // palette entry needs its ordinary material texels before those of the atlas.
+    let needed = if palette.relief.is_empty() { palette.materials.len() } else { palette.len() };
+    u32::try_from(needed.div_ceil(PALETTE_WIDTH as usize)).unwrap_or(1).max(1)
+}
+
+fn relief_atlas(palette: &Palette, first_row: u32, max_rows: u32) -> (std::collections::BTreeMap<u32, u32>, Vec<[f32; 4]>) {
+    let mut addresses = std::collections::BTreeMap::new();
+    let mut texels = Vec::new();
+    let first = first_row.saturating_mul(PALETTE_WIDTH);
+    let room = max_rows.saturating_sub(first_row).saturating_mul(PALETTE_WIDTH) as usize;
+    for (&slot, bands) in &palette.relief {
+        let count = bands.len();
+        if texels.len().saturating_add(count.saturating_mul(6)) > room {
+            break;
+        }
+        addresses.insert(slot, first + texels.len() as u32);
+        for (i, band) in bands.iter().rev().enumerate() {
+            let mut data = band.texels();
+            if i == 0 {
+                data[5][2] = count as f32;
+            }
+            texels.extend(data);
+        }
+    }
+    texels.resize(texels.len().div_ceil(PALETTE_WIDTH as usize) * PALETTE_WIDTH as usize, [0.0; 4]);
+    (addresses, texels)
 }
 
 /// Write palette rows `first..last` of `materials` into `texture`.
-fn write_materials(queue: &wgpu::Queue, texture: &wgpu::Texture, materials: &[Material], first: u32, last: u32, written: &mut u64) {
-    let bytes = material_bytes(materials, first, last);
+fn write_materials(
+    queue: &wgpu::Queue, texture: &wgpu::Texture, materials: &[Material],
+    relief: &std::collections::BTreeMap<u32, u32>, first: u32, last: u32, written: &mut u64,
+) {
+    let bytes = material_bytes(materials, relief, first, last);
     *written += bytes.len() as u64;
     queue.write_texture(
         wgpu::TexelCopyTextureInfo {
@@ -2642,9 +2691,26 @@ impl PaletteGpu {
             wgpu::Extent3d { width: PALETTE_WIDTH, height: rows, depth_or_array_layers: 1 },
         );
         let view = texture.create_view(&Default::default());
-        let material_rows = material_rows(palette.materials());
-        let materials = material_texture(device, material_rows);
-        write_materials(queue, &materials, palette.materials(), 0, material_rows, written);
+        let material_rows = material_rows(&palette);
+        let first_relief_row = MATERIAL_TEXEL_ROWS * material_rows;
+        let (relief_addresses, relief) = relief_atlas(&palette, first_relief_row, device.limits().max_texture_dimension_2d);
+        let relief_rows = u32::try_from(relief.len() / PALETTE_WIDTH as usize).unwrap_or(0);
+        let materials = material_texture(device, material_rows, relief_rows);
+        write_materials(queue, &materials, palette.materials(), &relief_addresses, 0, material_rows, written);
+        if relief_rows > 0 {
+            let bytes: Vec<u8> = relief.into_iter().flatten().flat_map(f32::to_le_bytes).collect();
+            *written += bytes.len() as u64;
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &materials, mip_level: 0,
+                    origin: wgpu::Origin3d { x: 0, y: first_relief_row, z: 0 },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &bytes,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(PALETTE_WIDTH * 16), rows_per_image: Some(relief_rows) },
+                wgpu::Extent3d { width: PALETTE_WIDTH, height: relief_rows, depth_or_array_layers: 1 },
+            );
+        }
         let material_view = materials.create_view(&Default::default());
         let [e3, e4, e5, e6] = bgl.environment.entries();
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -2661,7 +2727,7 @@ impl PaletteGpu {
                 bgl.motions_entry(),
             ],
         });
-        PaletteGpu { palette, texture, materials, material_rows, bind, rows }
+        PaletteGpu { palette, texture, materials, material_rows, relief_addresses, bind, rows }
     }
 
     /// Bring the texture up to `palette`, writing only the rows whose entries changed (or the
@@ -2671,7 +2737,7 @@ impl PaletteGpu {
             return;
         }
         let rows = palette_rows(&palette);
-        if rows != self.rows || material_rows(palette.materials()) != self.material_rows {
+        if rows != self.rows || material_rows(&palette) != self.material_rows || self.palette.relief != palette.relief {
             *self = PaletteGpu::new(device, queue, uniform, bgl, palette, written);
             return;
         }
@@ -2684,7 +2750,7 @@ impl PaletteGpu {
             let old_row = &old[start.min(old.len())..end.min(old.len())];
             let new_row = &new[start.min(new.len())..end.min(new.len())];
             if old_row != new_row {
-                write_materials(queue, &self.materials, new, row, row + 1, written);
+                write_materials(queue, &self.materials, new, &self.relief_addresses, row, row + 1, written);
             }
         }
         let width = PALETTE_WIDTH as usize;
@@ -4326,7 +4392,7 @@ impl Renderer {
                 // The palette's PBR materials (read with `textureLoad`, never filtered).
                 wgpu::BindGroupLayoutEntry {
                     binding: 2,
-                    visibility: wgpu::ShaderStages::VERTEX,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: false },
                         view_dimension: wgpu::TextureViewDimension::D2,
@@ -4358,7 +4424,7 @@ impl Renderer {
         });
         let dummy_palette = palette_texture(device, 1);
         let dummy_view = dummy_palette.create_view(&Default::default());
-        let dummy_materials = material_texture(device, 1);
+        let dummy_materials = material_texture(device, 1, 0);
         let dummy_material_view = dummy_materials.create_view(&Default::default());
         let [e3, e4, e5, e6] = environment.entries();
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
