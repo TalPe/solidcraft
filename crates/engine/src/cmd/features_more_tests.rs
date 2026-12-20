@@ -80,7 +80,15 @@ fn knurl_dialog_and_kernel_accept_the_same_band_at_a_tolerant_rim() {
     let made = solidcraft_kernel::straight_knurl(
         &stock.body,
         face,
-        solidcraft_kernel::KnurlRequest { pitch: 4.0, depth: 0.2, angle_deg: 90.0, offset: 4.0, length: Some(length), reverse: false },
+        solidcraft_kernel::KnurlRequest {
+            geometry: solidcraft_kernel::KnurlGeometry::Straight,
+            pitch: 4.0,
+            depth: 0.2,
+            angle_deg: 90.0,
+            offset: 4.0,
+            length: Some(length),
+            reverse: false,
+        },
     )
     .unwrap();
     assert_eq!(shown.groove_count, made.groove_count);
