@@ -247,7 +247,7 @@ pub use eval::GrownFaces;
 pub use eval::KeptResults;
 pub use eval::KeptSeparate;
 pub use eval::KnurlReport;
-pub use knurl_mark::KnurlMark;
+pub use knurl_mark::{COSMETIC_KNURL_GROOVES, KnurlMark};
 pub use eval::MAX_PATTERN_INSTANCES;
 pub use eval::Model;
 pub use eval::ModelBody;

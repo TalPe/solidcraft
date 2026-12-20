@@ -4486,18 +4486,13 @@ fn body_scene(
                 sc.line(a.to_f32(), c.to_f32(), slots.edge, 0.85, false);
             }
         }
-        if shaded
-            && !faded
-            && resolved.opacity * display >= 0.999
-            && resolved.face_looks.values().all(|l| l.opacity >= 0.999)
-            && knurl_budget.available()
+        let relief = if shaded && !faded && !wire && resolved.opacity * display >= 0.999
+            && resolved.face_looks.values().all(|look| look.opacity >= 0.999)
             && let Some(marks) = knurl_marks.get(b.name.as_str())
         {
-            let mesh = shown_mesh(app, b, &active_bodies);
-            for [a, c] in solidcraft_engine::cosmetic_threads::knurl_segments(b, &mesh, marks, &mut knurl_budget) {
-                sc.line(a.to_f32(), c.to_f32(), slots.edge, 0.85, false);
-            }
-        }
+            let mesh = drawn_mesh(app, b);
+            solidcraft_engine::cosmetic_threads::knurl_mesh(b, &mesh, marks, &mut knurl_budget).map(std::sync::Arc::new)
+        } else { None };
         // Ghost Frame Members: see-through in the plain body colour, whatever its appearance.
         let ghosted = !faded && (frame_ghosted(app, b) || assemble_ghosted(app, b));
         let base = if ghosted { tk.body } else { resolved.component.or(resolved.body).unwrap_or(tk.body) };
@@ -4588,7 +4583,7 @@ fn body_scene(
         // which carry no values.
         let thickness = if wire { None } else { thickness_of(app, b) };
         // The plan is built only for a body with a class.
-        let planned = class.filter(|_| !wire && thickness.is_none()).and_then(|class| Some((drawn_plan(app, b, true)?, class)));
+        let planned = class.filter(|_| !wire && thickness.is_none() && relief.is_none()).and_then(|class| Some((drawn_plan(app, b, true)?, class)));
         let on_gpu = planned.is_some();
         if let Some((plan, class)) = planned {
             sc.planned.push(crate::gpu::PlannedBody { plan, face_colors: face_colors.to_vec(), class, closed });
@@ -4623,7 +4618,7 @@ fn body_scene(
         // It is drawn from its own triangles: an instance draws its mesh's shared edges, which
         // every copy of that mesh shares.
         let no_edges = !wire && s.doc.edgeless_bodies.contains(&b.name);
-        let instanced = if on_gpu || wire || no_edges || thickness.is_some() {
+        let instanced = if on_gpu || wire || no_edges || thickness.is_some() || relief.is_some() {
             None
         } else if face_looks.is_empty() {
             instances.place(b, slots.instance, edge_colours, look, oit, slots.motion)
@@ -4676,7 +4671,7 @@ fn body_scene(
             None => BodyDraw {
                 name,
                 id,
-                mesh: drawn_mesh(app, b),
+                mesh: if thickness.is_none() { relief.unwrap_or_else(|| drawn_mesh(app, b)) } else { drawn_mesh(app, b) },
                 place: None,
                 face_colors,
                 body_color: slots.body,

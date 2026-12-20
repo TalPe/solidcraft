@@ -382,3 +382,36 @@ fn cross_can_clip_a_pocket_before_its_ring_center_enters_the_band() {
     assert!(plan.removal_at(0.0, 3.3).unwrap().unwrap() > 0.0);
     close(plan.removal_at(0.0, 3.0).unwrap().unwrap(), 0.0);
 }
+
+#[test]
+fn cosmetic_relief_stays_on_the_source_faces_and_clips_both_sides_of_the_seam() {
+    use crate::knurl::marking::relief_mesh;
+
+    let chart = CylinderChart::new(Vec3::ZERO, Vec3::Z, Vec3::X, 15.0, EPS).unwrap();
+    let points = [(-1.3, 0.0), (1.3, 0.0), (1.3, 28.0), (-1.3, 28.0)];
+    let mesh = cad_mesh::Mesh {
+        positions: points.map(|(x, z)| chart.to_world(x, z, 15.0).unwrap()).to_vec(),
+        normals: vec![Vec3::X; 4],
+        triangles: vec![[0, 1, 2], [0, 2, 3]],
+        tri_face: vec![2, 2],
+        ..Default::default()
+    };
+    let raised = Plan::new(reference(Pattern::DiamondRaised, Some(PI / 6.0))).unwrap();
+    let recessed = Plan::new(reference(Pattern::DiamondRecessed, Some(PI / 6.0))).unwrap();
+    let shade = |plan| relief_mesh(&mesh, &[(2, plan, chart)], 180_000).unwrap();
+    let raised = shade(raised);
+    let recessed = shade(recessed);
+    assert_eq!(raised.tri_face, recessed.tri_face);
+    assert_ne!(raised.normals, recessed.normals);
+    assert_eq!(raised.positions, recessed.positions);
+    let mut changed = [false; 2];
+    for (position, normal) in raised.positions.iter().zip(&raised.normals) {
+        close(position.x, mesh.positions[0].x);
+        if position.z < 3.0 - EPS || position.z > 23.0 + EPS {
+            assert_eq!(*normal, Vec3::X);
+        } else if *normal != Vec3::X {
+            changed[usize::from(position.y >= 0.0)] = true;
+        }
+    }
+    assert_eq!(changed, [true; 2]);
+}

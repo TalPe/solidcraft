@@ -1551,7 +1551,16 @@ fn build_scene(
             .filter(|m| m.skipped.is_none() && std::ptr::eq(m.source_mesh.as_ptr(), Arc::as_ptr(&mesh)));
         let (drawn_mesh, values) = match thickness {
             Some(m) => (Arc::clone(&m.mesh), Some(m.values.clone())),
-            None => (Arc::clone(&mesh), None),
+            None => {
+                let relief = if opacity * shown >= solidcraft_viewport::SEE_THROUGH
+                    && all_faces_opaque.unwrap_or_else(|| s.doc.face_colors(body).iter().all(|(_, look)| look.opacity >= 0.999))
+                {
+                    knurl_marks.get(body.name.as_str())
+                        .and_then(|marks| crate::cosmetic_threads::knurl_mesh(body, &mesh, marks, &mut knurl_budget))
+                        .map(Arc::new)
+                } else { None };
+                (relief.unwrap_or_else(|| Arc::clone(&mesh)), None)
+            }
         };
         sc.meshes.push(SceneMesh {
             mesh: drawn_mesh,
@@ -1573,16 +1582,6 @@ fn build_scene(
             && all_faces_opaque.unwrap_or_else(|| s.doc.face_colors(body).iter().all(|(_, l)| l.opacity >= 0.999))
         {
             for (a, b) in crate::cosmetic_threads::segments_with_budget(body, &mesh, &st.threads, &mut thread_budget) {
-                sc.lines.push(SceneLine { points: vec![a, b], color: p.edge, alpha: 1.0, width: 0.85, on_top: false, motion_slot });
-            }
-        }
-        if knurl_budget.available()
-            && shown >= solidcraft_viewport::SEE_THROUGH
-            && s.doc.model_body_opacity(body) >= 0.999
-            && let Some(marks) = knurl_marks.get(body.name.as_str())
-            && all_faces_opaque.unwrap_or_else(|| s.doc.face_colors(body).iter().all(|(_, l)| l.opacity >= 0.999))
-        {
-            for [a, b] in crate::cosmetic_threads::knurl_segments(body, &mesh, marks, &mut knurl_budget) {
                 sc.lines.push(SceneLine { points: vec![a, b], color: p.edge, alpha: 1.0, width: 0.85, on_top: false, motion_slot });
             }
         }

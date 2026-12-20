@@ -10085,8 +10085,9 @@ fn cosmetic_knurl_preserves_native_geometry_and_manufacturing_mesh() {
     let body = state.body("Stock").unwrap();
     let marks: Vec<_> = state.knurl_marks.iter().collect();
     let mut budget = crate::cosmetic_threads::Budget::default();
-    let lines = crate::cosmetic_threads::knurl_segments(body, &body.mesh(), &marks, &mut budget);
-    assert!(!lines.is_empty(), "cosmetic Knurl did not project onto the viewport surface");
+    let display = body.mesh();
+    let relief = crate::cosmetic_threads::knurl_mesh(body, &display, &marks, &mut budget).expect("a shaded cosmetic surface");
+    assert!(relief.triangle_count() > display.triangle_count(), "cosmetic shading must refine the marked faces");
     run(&mut session, "file.export_stl", json!({"path":after_stl,"chord":0.001}));
     let a = std::fs::read(&before_stl).unwrap();
     let b = std::fs::read(&after_stl).unwrap();

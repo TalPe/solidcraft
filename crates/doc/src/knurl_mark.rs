@@ -9,6 +9,9 @@ use solidcraft_kernel::{Body, KnurlRequest};
 
 use crate::{DocError, KnurlReport, Mat, Result, knurl::KnurlPattern};
 
+/// Cosmetic uses the same integer fit in the editor and evaluator.
+pub const COSMETIC_KNURL_GROOVES: u32 = 500;
+
 /// A display-only marking on a cylindrical face.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct KnurlMark {
@@ -87,9 +90,17 @@ impl KnurlMark {
             phase: 0.0,
             protected_radius: 0.0,
             tolerance: self.tolerance,
-            max_grooves: 500,
-            max_intersections: 65_536,
+            max_grooves: COSMETIC_KNURL_GROOVES,
+            // Surface shading evaluates the families at one point. It does
+            // not allocate or walk the crossing lattice.
+            max_intersections: u64::MAX,
         })
+    }
+
+    /// Mathematical input for shading the current cylindrical carrier.
+    pub fn relief(&self) -> Option<(Plan, CylinderChart)> {
+        let chart = CylinderChart::new(self.frame.origin, self.frame.normal(), self.frame.x, self.radius, self.tolerance).ok()?;
+        Some((self.plan().ok()?, chart))
     }
 
     /// Sample schematic strokes on the marked cylinder, subject to the caller's display limit.
@@ -99,11 +110,6 @@ impl KnurlMark {
             return Vec::new();
         };
         cad_geom::knurl::marking::segments(plan, chart, limit)
-    }
-
-    /// Radial ray for projecting a schematic point onto the display mesh.
-    pub fn display_ray(&self, point: Vec3) -> Option<(Vec3, Vec3)> {
-        cad_geom::knurl::marking::display_ray(self.frame.origin, self.frame.normal(), self.radius, point)
     }
 
     /// Whether the current CAD face carries this marking.
