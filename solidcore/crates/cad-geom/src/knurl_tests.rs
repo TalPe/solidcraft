@@ -415,3 +415,132 @@ fn cosmetic_relief_stays_on_the_source_faces_and_clips_both_sides_of_the_seam() 
     }
     assert_eq!(changed, [true; 2]);
 }
+
+fn planar(pattern: Pattern, rotation: f64) -> crate::knurl::planar::Plan {
+    let skew = matches!(
+        pattern,
+        Pattern::DiagonalLeft
+            | Pattern::DiagonalRight
+            | Pattern::DiamondRaised
+            | Pattern::DiamondRecessed
+    )
+    .then_some(PI / 6.0);
+    crate::knurl::planar::Plan::new(pattern, 1.0, 0.3, FRAC_PI_2, rotation, skew, 1.0e-9).unwrap()
+}
+
+#[test]
+fn planar_lattice_keeps_true_pitch_and_mirrors_the_two_diagonals() {
+    use cad_values::Vec2;
+
+    let straight = planar(Pattern::Straight, 0.0);
+    close(straight.pitch(), 1.0);
+    close(straight.half_mouth(), 0.3);
+    close(straight.removal_at(Vec2::new(25.0, -3.0)).unwrap(), 0.3);
+    close(straight.removal_at(Vec2::new(-50.0, 2.125)).unwrap(), 0.175);
+    close(straight.removal_at(Vec2::new(0.0, -0.5)).unwrap(), 0.0);
+    let angle = PI / 6.0;
+    let left = planar(Pattern::DiagonalLeft, 0.0);
+    let right = planar(Pattern::DiagonalRight, 0.0);
+    let center = Vec2::new(angle.cos() * 19.0, angle.sin() * 19.0);
+    close(right.removal_at(center).unwrap(), 0.3);
+    close(
+        left.removal_at(Vec2::new(center.x, -center.y)).unwrap(),
+        0.3,
+    );
+    let rotated = planar(Pattern::Straight, FRAC_PI_2);
+    close(rotated.removal_at(Vec2::new(0.1, 36.0)).unwrap(), 0.2);
+}
+
+#[test]
+fn planar_cross_and_diamond_own_intersections_by_polarity() {
+    use cad_values::Vec2;
+
+    for (raised, recessed, channel) in [
+        (
+            Pattern::CrossRaised,
+            Pattern::CrossRecessed,
+            Vec2::new(0.5, 0.0),
+        ),
+        (
+            Pattern::DiamondRaised,
+            Pattern::DiamondRecessed,
+            Vec2::new(0.5 * (PI / 6.0).cos(), 0.25),
+        ),
+    ] {
+        let raised = planar(raised, 0.0);
+        let recessed = planar(recessed, 0.0);
+        close(raised.removal_at(Vec2::ZERO).unwrap(), 0.3);
+        close(recessed.removal_at(Vec2::ZERO).unwrap(), 0.3);
+        close(raised.removal_at(channel).unwrap(), 0.3);
+        close(recessed.removal_at(channel).unwrap(), 0.0);
+    }
+
+    // Independent volume per unit-area square of the Cross lattice. At depth
+    // d, the fraction covered by both families is [2(mouth - d)]².
+    for (pattern, expected) in [
+        (Pattern::CrossRecessed, 0.036),
+        (Pattern::CrossRaised, 0.144),
+    ] {
+        let plan = planar(pattern, 0.0);
+        let n = 800;
+        let step = 1.0 / f64::from(n);
+        let observed = (0..n)
+            .flat_map(|x| {
+                (0..n).map(move |y| {
+                    Vec2::new((f64::from(x) + 0.5) * step, (f64::from(y) + 0.5) * step)
+                })
+            })
+            .map(|sample| plan.removal_at(sample).unwrap() * step * step)
+            .sum::<f64>();
+        assert!(
+            (observed - expected).abs() < 1.0e-6,
+            "{pattern:?}: {observed}"
+        );
+    }
+}
+
+#[test]
+fn planar_enumeration_admits_500_and_refuses_degenerate_or_hostile_inputs() {
+    use cad_values::Vec2;
+
+    let plan = planar(Pattern::Straight, 0.0);
+    assert_eq!(
+        plan.indices([-249.5, 250.5], 500).unwrap(),
+        Some([-249, 250])
+    );
+    assert_eq!(
+        plan.indices([-250.5, 250.5], 500),
+        Err(Refusal::GrooveLimit)
+    );
+    assert_eq!(plan.indices([0.35, 0.65], 500).unwrap(), None);
+    assert_eq!(plan.indices([0.2, 0.4], 500).unwrap(), Some([0, 0]));
+    assert_eq!(
+        plan.indices([f64::NAN, 0.0], 500),
+        Err(Refusal::InvalidSize)
+    );
+    assert_eq!(
+        plan.removal_at(Vec2::new(0.0, f64::INFINITY)),
+        Err(Refusal::InvalidSize)
+    );
+    assert_eq!(
+        plan.removal_at(Vec2::new(0.0, 1.0e20)),
+        Err(Refusal::InvalidSize)
+    );
+    use crate::knurl::planar::Plan;
+    assert!(matches!(
+        Plan::new(Pattern::CrossRecessed, 0.5, 0.3, FRAC_PI_2, 0.0, None, EPS),
+        Err(Refusal::Land)
+    ));
+    assert!(matches!(
+        Plan::new(
+            Pattern::DiamondRaised,
+            1.0,
+            0.3,
+            FRAC_PI_2,
+            0.0,
+            Some(1e-12),
+            EPS
+        ),
+        Err(Refusal::Land)
+    ));
+}

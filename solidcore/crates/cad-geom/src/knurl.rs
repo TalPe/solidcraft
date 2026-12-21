@@ -8,6 +8,7 @@ pub mod cross_direct;
 pub mod crossing;
 pub mod diagonal;
 pub mod marking;
+pub mod planar;
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
@@ -116,6 +117,18 @@ pub enum Pattern {
     CrossRaised,
     /// Pockets at the crossings of axial and circumferential families.
     CrossRecessed,
+}
+
+impl Pattern {
+    /// Combine the depths from two overlapping groove families.
+    fn combine_removal(self, first: f64, second: f64) -> f64 {
+        // A union leaves high islands. An intersection produces recesses only
+        // where both families cut.
+        match self {
+            Self::DiamondRecessed | Self::CrossRecessed => first.min(second),
+            _ => first.max(second),
+        }
+    }
 }
 
 /// Input to a periodic plan. Limits come from the caller before any allocation.
@@ -493,12 +506,7 @@ impl Plan {
         let result = match self.second {
             Some(family) => {
                 let second = family.removal(x, z, self.radius, self.root, self.depth);
-                // Union leaves raised islands. Intersection makes isolated pockets.
-                // Neither polarity removes more than one family depth at a crossing.
-                match self.pattern {
-                    Pattern::DiamondRecessed | Pattern::CrossRecessed => first.min(second),
-                    _ => first.max(second),
-                }
+                self.pattern.combine_removal(first, second)
             }
             None => first,
         };
