@@ -772,3 +772,39 @@ fn direct_cross_refuses_rings_cut_by_band_end() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn planar_knurl_preserves_underside_blend_ancestry_for_all_patterns() -> TestResult {
+    use cad_geom::{knurl::{Pattern, planar::Plan}, plane_geom::PlaneGeom};
+    use solidcore_record::Plane;
+    use std::f64::consts::{FRAC_PI_2, FRAC_PI_6};
+
+    let stock = kernel::box_solid(Vec3::ZERO, Vec3::new(8.0, 8.0, 10.0))?;
+    let target = stock.face_at_point(Vec3::new(4.0, 4.0, 10.0))?.ok_or("missing planar cap")?;
+    let frame = Plane::new(Vec3::new(0.0, 0.0, 10.0), Vec3::X, Vec3::Y).ok_or("invalid planar frame")?;
+    let pick = Vec3::new(4.0, 0.0, 0.0);
+    let original = stock.edge_ends(1e-6)?.into_iter().position(|[a, b]| ((a + b) * 0.5).dist(pick) < 1e-7).ok_or("missing underside edge")?;
+    let source = EdgeOrigin::Edge { operand: 0, edge: original };
+    for (pattern, angle) in [
+        (Pattern::Straight, None),
+        (Pattern::DiagonalLeft, Some(FRAC_PI_6)),
+        (Pattern::DiagonalRight, Some(FRAC_PI_6)),
+        (Pattern::DiamondRaised, Some(FRAC_PI_6)),
+        (Pattern::DiamondRecessed, Some(FRAC_PI_6)),
+        (Pattern::CrossRaised, None),
+        (Pattern::CrossRecessed, None),
+    ] {
+        let plan = Plan::new(pattern, 2.0, 0.3, FRAC_PI_2, 0.0, angle, kernel::knurl::band_tolerance(&stock))?;
+        let cut = kernel::knurl::cut_planar(&stock, target, frame, plan, None, pattern, 0.3)?;
+        let history = cut.body.history().ok_or("missing unary Knurl history")?;
+        let volume = cut.body.volume_at(1e-8).ok_or("missing Knurl volume")?;
+        assert_eq!(history.edges.iter().filter(|edge| edge.origins.contains(&source)).count(), 1, "{pattern:?}");
+        for blended in [kernel::chamfer(&cut.body, &[pick], 0.35)?, kernel::fillet(&cut.body, &[pick], 0.35)?] {
+            let checked = kernel::validity(&blended);
+            assert!(checked.ok() && matches!(checked.smlib, Some(kernel::SmlibCheck::Valid)), "{pattern:?}: {checked:?}");
+            assert_eq!(blended.lumps()?.len(), 1);
+            assert!(blended.volume_at(1e-8).ok_or("missing blend volume")? < volume);
+        }
+    }
+    Ok(())
+}
