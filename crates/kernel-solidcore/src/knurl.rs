@@ -22,6 +22,7 @@ use crate::{Body, BoolOp, KernelError, Result};
 mod cross_direct;
 mod crossing;
 mod diagonal;
+mod diamond;
 mod direct;
 mod planar;
 mod planar_single;

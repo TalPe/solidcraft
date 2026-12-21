@@ -3,6 +3,8 @@
 #[cfg(not(feature = "solidcore"))]
 use cad_geom::cylinder::full_turn_error;
 use cad_geom::knurl::{Input, Plan, PitchFit, crossing, diagonal, fit_pitch, planar};
+#[cfg(feature = "solidcore")]
+use cad_geom::knurl::diamond;
 use cad_geom::v_grooves::{Profile, Refusal, axial_band};
 use cad_geom::vec_geom::Vec2Geom;
 use cad_values::Vec2;
@@ -303,6 +305,11 @@ impl KnurlFace {
             && pattern.is_some_and(|pattern| matches!(pattern, KnurlPattern::CrossRaised | KnurlPattern::CrossRecessed));
         #[cfg(not(feature = "solidcore"))]
         let direct_cross = false;
+        #[cfg(feature = "solidcore")]
+        let direct_diamond = self.direct_stock && !cosmetic && pattern.is_some_and(|pattern|
+            matches!(pattern, KnurlPattern::DiamondRaised | KnurlPattern::DiamondRecessed));
+        #[cfg(not(feature = "solidcore"))]
+        let direct_diamond = false;
         let advanced = pattern.is_some_and(|pattern| pattern != KnurlPattern::Straight);
         let reaches_rim = band.is_some_and(|[lo, hi]| lo == 0.0 || hi == self.length);
         let full = band.is_some_and(|[lo, hi]| lo == 0.0 && hi == self.length);
@@ -311,7 +318,7 @@ impl KnurlFace {
             if advanced && !self.direct_stock {
                 errors.push(validation_error("knurl.validation.advanced_stock"));
             }
-            if crossing_pattern && reaches_rim && !direct_cross {
+            if crossing_pattern && reaches_rim && !(direct_cross || direct_diamond) {
                 errors.push(bad(CMD, localize("knurl.validation.crossing_extent", &[
                     ("clearance", &diagnostic_length(&session.doc, tolerance)),
                 ])));
@@ -321,6 +328,7 @@ impl KnurlFace {
         }
         let (limit, max_intersections) = if cosmetic { (COSMETIC_KNURL_GROOVES, u64::MAX) }
             else if direct_cross { direct_cross_limits() }
+            else if direct_diamond { direct_diamond_limits() }
             else if crossing_pattern { (crossing::MAX_GROOVES, crossing::MAX_INTERSECTIONS) }
             else if advanced { (diagonal::MAX_GROOVES, 0) }
             else { (straight_limit(direct), 0) };
@@ -407,6 +415,32 @@ impl KnurlFace {
                             ("clearance", &diagnostic_length(&session.doc, clearance)),
                             ("limit", &diagnostic_length(&session.doc, tolerance)),
                         ])));
+                    }
+                }
+            }
+            #[cfg(feature = "solidcore")]
+            if direct_diamond && valid_relief && crossings != 0 && crossings <= max_intersections
+                && let Some(fit) = fit.filter(|fit| fit.count <= limit)
+            {
+                let legacy = !reaches_rim && crossings <= crossing::MAX_INTERSECTIONS && fit.count <= crossing::MAX_GROOVES;
+                if !legacy {
+                    let axis = cylinder.axis.vec();
+                    let admission = diamond::admit(pattern.mathematical(), plan, [lo, self.length - hi], [axis.x, axis.y, axis.z], tolerance);
+                    let length = |value| diagnostic_length(&session.doc, value);
+                    let message = match admission {
+                        diamond::Admission::Ready => None,
+                        diamond::Admission::Collars { requested, minimum } =>
+                            Some(localize("knurl.validation.diamond_collars", &[("requested", &length(requested)), ("limit", &length(minimum))])),
+                        diamond::Admission::TiltedEnd => Some(localize("knurl.validation.diamond_tilted", &[])),
+                        diamond::Admission::RecessedEnd => Some(localize("knurl.validation.diamond_pocket_ends", &[])),
+                        diamond::Admission::RecessedClipping { offset, half_height } => Some(localize(
+                            "knurl.validation.diamond_pocket_clip", &[("offset", &length(offset)), ("half_height", &length(half_height))])),
+                        diamond::Admission::RecessedBudget { requested, limit } => Some(localize(
+                            "knurl.validation.diamond_tile_limit", &[("requested", &requested.to_string()), ("limit", &limit.to_string())])),
+                        diamond::Admission::RepeatedRows => Some(localize("knurl.validation.diamond_seam_rows", &[])),
+                    };
+                    if let Some(message) = message {
+                        errors.push(bad(CMD, message));
                     }
                 }
             }
@@ -507,4 +541,13 @@ fn profile_error(error: Refusal) -> EngineError {
         Refusal::Wall => validation_error("knurl.validation.wall"),
         Refusal::Land => validation_error("knurl.validation.overlap"),
     }
+}
+
+
+fn direct_diamond_limits() -> (u32, u64) {
+    #[cfg(feature = "solidcore")]
+    let limits = (diamond::MAX_STARTS, diamond::MAX_TILES);
+    #[cfg(not(feature = "solidcore"))]
+    let limits = (crossing::MAX_GROOVES, crossing::MAX_INTERSECTIONS);
+    limits
 }

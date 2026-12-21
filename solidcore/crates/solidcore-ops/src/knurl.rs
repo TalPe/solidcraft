@@ -1,6 +1,7 @@
 //! Direct topology of a single helical knurl family on clear cylindrical stock.
 
 pub mod cross;
+pub mod diamond;
 pub mod planar_cuts;
 pub mod planar_single;
 

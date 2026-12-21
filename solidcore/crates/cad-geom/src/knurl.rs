@@ -7,6 +7,7 @@
 pub mod cross_direct;
 pub mod crossing;
 pub mod diagonal;
+pub mod diamond;
 pub mod marking;
 pub mod planar;
 

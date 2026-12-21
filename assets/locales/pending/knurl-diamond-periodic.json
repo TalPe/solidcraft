@@ -1,0 +1,18 @@
+{
+  "en": {
+    "knurl.validation.diamond_collars": "A Raised Diamond collar is {requested}. It must exceed {limit}. Increase the collar width or extend the band to the rim.",
+    "knurl.validation.diamond_pocket_clip": "The Recessed Diamond cap offset of {offset} conflicts with pocket half-height {half_height}. Adjust the band length, pitch, or depth.",
+    "knurl.validation.diamond_pocket_ends": "The Recessed Diamond band end lands too close to adjacent pocket rows. Adjust the length, pitch, or depth.",
+    "knurl.validation.diamond_seam_rows": "The Raised Diamond band needs a complete helical repeat and end cuts clear of the row seams. Adjust the band length or pitch.",
+    "knurl.validation.diamond_tile_limit": "The Recessed Diamond band needs {requested} pocket cells. The limit is {limit}. Increase the pitch or shorten the band.",
+    "knurl.validation.diamond_tilted": "This Recessed Diamond band needs two uncut collars or axis-aligned stock with at least one helical repeat. Leave a collar at each end or lengthen the band on axis-aligned stock."
+  },
+  "he": {
+    "knurl.validation.diamond_collars": "רוחב שולי המעוין הבולט הוא {requested}. הרוחב חייב להיות גדול מ־{limit}. יש להרחיב את השוליים או להאריך את הדוגמה עד שפת הגליל.",
+    "knurl.validation.diamond_pocket_clip": "היסט קצה המעוין השקוע {offset} מתנגש עם חצי גובה הכיס {half_height}. יש לשנות את אורך הדוגמה, הפסיעה או העומק.",
+    "knurl.validation.diamond_pocket_ends": "קצה דוגמת המעוין השקוע קרוב מדי לשורות כיסים סמוכות. יש לשנות את האורך, הפסיעה או העומק.",
+    "knurl.validation.diamond_seam_rows": "דוגמת מעוין בולט דורשת מחזור סלילי שלם וקצוות שאינם סמוכים לתפרי השורות. יש לשנות את אורך הדוגמה או את הפסיעה.",
+    "knurl.validation.diamond_tile_limit": "דוגמת המעוין השקוע דורשת {requested} תאי כיס. המגבלה היא {limit}. יש להגדיל את הפסיעה או לקצר את הדוגמה.",
+    "knurl.validation.diamond_tilted": "דוגמת המעוין השקוע דורשת שוליים לא מעובדים בשני הקצוות או גליל מקביל לציר עם מחזור סלילי אחד לפחות. יש להשאיר שוליים בשני הקצוות או להאריך את הדוגמה בגליל מקביל לציר."
+  }
+}

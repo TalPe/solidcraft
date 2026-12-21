@@ -808,3 +808,45 @@ fn planar_knurl_preserves_underside_blend_ancestry_for_all_patterns() -> TestRes
     }
     Ok(())
 }
+
+#[test]
+fn periodic_diamond_uses_exact_stock_ancestry_for_full_and_interior_bands() -> TestResult {
+    use solidcraft_kernel_api::{KnurlGeometry, KnurlRequest, Modelling};
+
+    // Independent radial integration in developed-cylinder coordinates.
+    let cases = [(false, 56.060108220758), (true, 14.552062160779)];
+    for (recessed, expected_removed) in cases {
+        for (height, offset, length) in [(4.2, 0., None), (12.2, 3., Some(4.2))] {
+            let stock = cylinder(Vec3::ZERO, Vec3::Z, 15., height)?;
+            let face = wall(&stock, 15.)?;
+            let result = kernel::Solidcore.knurl(
+                &stock, face,
+                KnurlRequest {
+                    geometry: KnurlGeometry::Diamond { recessed, angle_deg: 30. },
+                    pitch: 1., depth: 0.3, angle_deg: 90., offset, length, reverse: false,
+                },
+            )?;
+            assert_eq!(result.groove_count, 82);
+            assert_eq!(result.body.lumps()?.len(), 1);
+            let checked = kernel::validity(&result.body);
+            assert!(checked.ok() && matches!(checked.smlib, Some(kernel::SmlibCheck::Valid)), "{checked:?}");
+            let uncut = std::f64::consts::PI * 225. * height;
+            let removed = uncut - kernel::smlib_body(&result.body)?.volume(1e-8)?;
+            assert!((removed - expected_removed).abs() < 1e-4, "removed {removed}, expected {expected_removed}");
+            let history = result.body.history().ok_or("missing Diamond ancestry")?;
+            history.check(&result.body, &[&stock])?;
+            if length.is_some() {
+                for rim in 0..stock.edge_count() {
+                    if !matches!(stock.edge_curve_kind(rim), kernel::EdgeCurveKind::Circle { span, .. } if (span.abs() - TAU).abs() < 1e-7) {
+                        continue;
+                    }
+                    let inherited = EdgeOrigin::Edge { operand: 0, edge: rim };
+                    let children: Vec<_> = history.edges.iter().enumerate().filter(|(_, edge)| edge.origins.contains(&inherited)).collect();
+                    let [(new, _)] = children.as_slice() else { return Err("an unaffected circular rim did not retain one child".into()) };
+                    assert!(matches!(result.body.edge_curve_kind(*new), kernel::EdgeCurveKind::Circle { span, .. } if (span.abs() - TAU).abs() < 1e-7));
+                }
+            }
+        }
+    }
+    Ok(())
+}

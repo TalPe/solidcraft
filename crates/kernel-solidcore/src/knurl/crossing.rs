@@ -4,7 +4,7 @@
 
 use std::f64::consts::TAU;
 
-use cad_geom::knurl::{Family, Input, Pattern, Plan, crossing as cuts};
+use cad_geom::knurl::{Family, Input, Pattern, Plan, crossing as cuts, diamond};
 use solidcore_ops::knurl::cross as direct;
 use solidcore_ops::sweep::{Curve, ScrewSweepOptions, ScrewWalls};
 
@@ -68,6 +68,20 @@ pub(super) fn build(body: &Body, face: usize, ask: KnurlRequest, pattern: Patter
             }
             direct::Admission::Density => return Err(invalid("the Cross pattern exceeds the direct construction density")),
         }
+    }
+    if matches!(pattern, Pattern::DiamondRaised | Pattern::DiamondRecessed) && (reaches_rim || legacy.is_err()) {
+        let plan = make_plan(diamond::MAX_STARTS, diamond::MAX_TILES).map_err(|error| invalid(error.to_string()))?;
+        if plan.intersection_count() == 0 {
+            return Err(invalid("the band needs at least one intersection of the groove families"));
+        }
+        let axis = band.frame.normal();
+        let admission = diamond::admit(pattern, plan, [lo, band.height - hi], [axis.x, axis.y, axis.z], tolerance);
+        if admission != diamond::Admission::Ready {
+            return Err(invalid(admission.to_string()));
+        }
+        let helix = helix.ok_or_else(|| invalid("a Diamond helix angle is required"))?.to_radians();
+        drop(planning);
+        return super::diamond::cut(body, &band, &stock, ask, pattern, plan, helix, tolerance);
     }
     if reaches_rim {
         return Err(invalid("leave an axial collar at both ends for intersecting knurling"));
