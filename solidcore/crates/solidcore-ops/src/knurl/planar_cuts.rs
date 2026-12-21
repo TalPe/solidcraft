@@ -3,10 +3,12 @@
 //! Bounded, exact prismatic tools for a planar Knurl. Each family is built
 //! from disjoint straight sweeps. The stock and history stay in the adapter.
 
+use std::f64::consts::TAU;
+
 use cad_geom::knurl::planar::Plan;
 use cad_geom::plane_geom::PlaneGeom;
 use cad_geom::vec_geom::Vec2Geom;
-use solidcore_record::{Loop2, Plane, Region2, Vec2};
+use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2};
 
 use crate::{Error, Result, prism::region_extent_along};
 
@@ -29,6 +31,43 @@ pub struct ToolFamily {
 
 fn refused(reason: &'static str) -> Error {
     Error::Unsupported(reason)
+}
+
+/// Recover a whole circle from a connected, monotone arc chain on one exact
+/// carrier. A native circular trim can have more than one seam segment.
+pub fn full_circle(boundary: &Loop2, tolerance: f64) -> Option<Seg2> {
+    let Seg2::Arc { center, radius, start, sweep } = *boundary.segs.first()? else {
+        return None;
+    };
+    if !center.is_finite() || !radius.is_finite() || !start.is_finite()
+        || !tolerance.is_finite() || tolerance <= 0.0 || radius <= tolerance
+    {
+        return None;
+    }
+    // Bound phase error both in angle and on the actual carrier radius.
+    let angular_tolerance = 1e-12_f64.min(tolerance / radius);
+    let sense = sweep.signum();
+    let phase_gap = |a: f64, b: f64| {
+        let delta = (a.rem_euclid(TAU) - b.rem_euclid(TAU)).abs();
+        delta.min(TAU - delta)
+    };
+    let mut end = start;
+    let mut angle = 0.0;
+    for &segment in &boundary.segs {
+        let Seg2::Arc { center: at, radius: r, start: from, sweep: span } = segment else {
+            return None;
+        };
+        if at != center || r != radius || !from.is_finite() || !span.is_finite()
+            || !(0.0 < span.abs() && span.abs() <= TAU)
+            || span.signum() != sense || phase_gap(from, end) > angular_tolerance
+        {
+            return None;
+        }
+        angle += span;
+        end = from.rem_euclid(TAU) + span;
+    }
+    ((angle.abs() - TAU).abs() <= angular_tolerance && phase_gap(start, end) <= angular_tolerance)
+        .then_some(Seg2::Arc { center, radius, start, sweep: sense * TAU })
 }
 
 fn bounds(regions: &[Region2], along: Vec2, tolerance: f64) -> Result<[f64; 2]> {
@@ -153,4 +192,33 @@ pub fn relief_mask(regions: &[Region2]) -> Result<Vec<[[f32; 4]; 2]>> {
         return Err(refused("The boundary offset cannot be displayed at these coordinates."));
     }
     Ok(mask)
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::f64::consts::PI;
+
+    #[test]
+    fn split_circles_require_one_exact_carrier_and_a_closed_ordered_turn() {
+        let center = Vec2::new(12.0, 15.0);
+        let arc = |radius, start, sweep| Seg2::Arc { center, radius, start, sweep };
+        let tolerance = 1e-7;
+        for (start, other, sweep) in [
+            (0.6131 - PI, 0.6131, PI),
+            (PI, 0.0, -PI),
+        ] {
+            let boundary = Loop2 { segs: vec![arc(29.0, start, sweep), arc(29.0, other, sweep)] };
+            assert_eq!(full_circle(&boundary, tolerance), Some(arc(29.0, start, 2.0 * sweep)));
+        }
+        for arcs in [
+            [arc(29.0, 0.0, PI), arc(29.1, PI, PI)],
+            [arc(29.0, 0.0, PI), arc(29.0, PI + 1e-5, PI)],
+            [arc(29.0, 0.0, PI), arc(29.0, PI, -PI)],
+            [arc(29.0, 0.0, PI), arc(29.0, 0.0, PI)],
+        ] {
+            assert_eq!(full_circle(&Loop2 { segs: arcs.into() }, tolerance), None);
+        }
+    }
 }

@@ -74,7 +74,11 @@ pub fn inset_planar_regions(regions: Vec<Region2>, inset: f64, tolerance: f64) -
         }) {
             return Err(refusal());
         }
-        Ok(Loop2 { segs: moved.into_iter().flatten().collect() })
+        let mut boundary = Loop2 { segs: moved.into_iter().flatten().collect() };
+        if let Some(circle) = planar_cuts::full_circle(&boundary, tolerance) {
+            boundary.segs = vec![circle];
+        }
+        Ok(boundary)
     };
     let mut output = Vec::with_capacity(regions.len());
     for source in regions {
