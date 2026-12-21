@@ -34553,9 +34553,6 @@ fn eval_feature_kind(
                 _ => return Err(DocError::Invalid("a Cross knurl does not take a helix angle".into())),
             };
             let offset = val(vals, offset, Kind::Length)?;
-            if length.is_none() && offset != 0.0 {
-                return Err(DocError::Invalid("a full-length knurl requires zero axial offset".into()));
-            }
             let request = kernel::KnurlRequest {
                 geometry,
                 pitch: val(vals, pitch, Kind::Length)?,
@@ -34575,6 +34572,9 @@ fn eval_feature_kind(
             }
             .ok_or_else(|| DocError::Invalid("the knurl's face no longer exists on its target body".into()))?;
             let planar = mb.body.planar_face(index).is_some();
+            if !planar && request.length.is_none() && request.offset != 0.0 {
+                return Err(DocError::Invalid("a full-length knurl requires zero axial offset".into()));
+            }
             if !planar
                 && [planar_rotation.is_some(), planar_reference.is_some(), planar_origin_x.is_some(), planar_origin_y.is_some(), planar_width.is_some()]
                     .into_iter().any(|value| value)
