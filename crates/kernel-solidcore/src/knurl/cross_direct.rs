@@ -135,9 +135,49 @@ pub(super) fn build(body: &Body, band: &Band, stock: &SimpleStock, plan: Plan, p
 /// These namespace boundaries persist even if the construction later grows.
 fn profile_base(pattern: Pattern, axial: u32, rings: u32) -> usize {
     const NAMED_RING_LIMIT: u32 = 500;
-    const NAMED_CROSSING_LIMIT: u32 = 8_000;
-    let base = if pattern == Pattern::CrossRaised { 20_000_000 } else { 1_000_000_000 };
+    const LEGACY_LIMIT: u32 = 8_000;
+    const EXPANDED_LIMIT: u32 = 10_000;
+    let raised = pattern == Pattern::CrossRaised;
     let preceding_rows = |count, through| 3 * count * through * (through + 3);
-    let earlier = (1..axial).map(|count| preceding_rows(count, (NAMED_CROSSING_LIMIT / count).min(NAMED_RING_LIMIT))).sum::<u32>();
-    (base + earlier + preceding_rows(axial, rings - 1)) as usize
+    let last_ring = |count: u32, limit: u32| (limit / count).min(NAMED_RING_LIMIT);
+    if axial * rings <= LEGACY_LIMIT {
+        let base = if raised { 20_000_000 } else { 1_000_000_000 };
+        let earlier = (1..axial).map(|count| preceding_rows(count, last_ring(count, LEGACY_LIMIT))).sum::<u32>();
+        return (base + earlier + preceding_rows(axial, rings - 1)) as usize;
+    }
+    // Expanded combinations use separate ordinals to preserve every saved name.
+    let base = if raised { 2_500_000_000 } else { 3_000_000_000 };
+    let earlier = (1..axial).map(|count| {
+        preceding_rows(count, last_ring(count, EXPANDED_LIMIT)) - preceding_rows(count, last_ring(count, LEGACY_LIMIT))
+    }).sum::<u32>();
+    let within = preceding_rows(axial, rings - 1) - preceding_rows(axial, last_ring(axial, LEGACY_LIMIT));
+    (base + earlier + within) as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cross_profile_reservations_keep_legacy_names_and_are_disjoint() {
+        let mut reservations = Vec::new();
+        for (pattern, legacy_base) in [(Pattern::CrossRaised, 20_000_000), (Pattern::CrossRecessed, 1_000_000_000)] {
+            let mut next = legacy_base;
+            for axial in 1..=500_u32 {
+                for ring in 1..=500.min(cross::MAX_INTERSECTIONS as u32 / axial) {
+                    let start = profile_base(pattern, axial, ring);
+                    let end = start + (6 * axial * (ring + 1)) as usize;
+                    if axial * ring <= 8_000 {
+                        assert_eq!(start, next);
+                        next = end;
+                    }
+                    assert!(end < 2_000_000_000 || start >= 2_448_000_000);
+                    assert!(u32::try_from(end).is_ok());
+                    reservations.push((start, end));
+                }
+            }
+        }
+        reservations.sort_unstable();
+        assert!(reservations.windows(2).all(|pair| pair[0].1 <= pair[1].0));
+    }
 }

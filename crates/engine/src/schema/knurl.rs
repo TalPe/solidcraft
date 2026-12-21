@@ -29,9 +29,9 @@ pub struct KnurlParams {
     #[serde(default)]
     #[schemars(schema_with = "representation_schema")]
     pub representation: KnurlRepresentation,
-    /// Requested circumferential pitch for Straight, or normal pitch for a helical pattern.
+    /// Requested circumferential pitch for Straight, or normal pitch for a helical or planar pattern.
     pub pitch: LengthExpr,
-    /// Radial depth below the original cylindrical surface.
+    /// Radial depth below the original surface.
     pub depth: LengthExpr,
     /// Included V-groove profile angle. Default: 90 degrees.
     #[serde(default)]
@@ -39,13 +39,28 @@ pub struct KnurlParams {
     /// Helix angle measured from the stock axis. Defaults to 30° for helical patterns.
     #[serde(default)]
     pub helix_angle: Option<AngleExpr>,
-    /// Axial offset from the first end of the cylindrical face. Default: zero.
+    /// Rotation about the exterior normal of a planar face, default zero.
+    #[serde(default)]
+    pub planar_rotation: Option<AngleExpr>,
+    /// Name from model.edges of a straight boundary edge on the selected planar face.
+    #[serde(default)]
+    pub planar_reference: Option<String>,
+    /// Pattern origin along the planar reference, relative to the face's frame.
+    #[serde(default)]
+    pub planar_origin_x: Option<LengthExpr>,
+    /// Pattern origin perpendicular to the planar reference, in the face plane.
+    #[serde(default)]
+    pub planar_origin_y: Option<LengthExpr>,
+    /// Width of a rectangular partial extent, centred on the planar origin.
+    #[serde(default)]
+    pub planar_width: Option<LengthExpr>,
+    /// Axial offset on a cylinder or inward setback from all boundaries of a planar face. Default zero.
     #[serde(default)]
     pub offset: Option<LengthExpr>,
     /// Axial length of the band. Required unless `full_length` is true.
     #[serde(default)]
     pub length: Option<LengthExpr>,
-    /// Cover the entire cylindrical face. Requires zero offset and no `length`.
+    /// Cover the complete cylindrical or planar extent. Requires no length and zero axial offset on cylinders.
     #[serde(default)]
     pub full_length: bool,
     #[serde(flatten, deserialize_with = "feature_common")]

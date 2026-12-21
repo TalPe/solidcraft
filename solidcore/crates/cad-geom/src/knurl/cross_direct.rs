@@ -9,7 +9,7 @@ pub const MAX_GROOVES: u32 = 500;
 /// A sector must subtend less than 180° to have positive quadratic weights.
 pub const MIN_ANGULAR_GROOVES: u32 = 3;
 /// Bound native topology by the intersections measured in optimized trials.
-pub const MAX_INTERSECTIONS: u64 = 8_000;
+pub const MAX_INTERSECTIONS: u64 = 10_000;
 
 /// Stock-shaped pockets that cross an axial band plane need different end topology.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

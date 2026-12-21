@@ -2,14 +2,14 @@
 
 #[cfg(not(feature = "solidcore"))]
 use cad_geom::cylinder::full_turn_error;
-use cad_geom::knurl::{Input, Plan, PitchFit, crossing, diagonal, fit_pitch};
+use cad_geom::knurl::{Input, Plan, PitchFit, crossing, diagonal, fit_pitch, planar};
 use cad_geom::v_grooves::{Profile, Refusal, axial_band};
 use cad_geom::vec_geom::Vec2Geom;
 use cad_values::Vec2;
 use serde_json::Value;
 use solidcraft_doc::expr::Kind;
 use solidcraft_doc::{COSMETIC_KNURL_GROOVES, Expr, KnurlReport, ModelBody, knurl::KnurlPattern};
-use solidcraft_kernel::{Body, CylinderFace};
+use solidcraft_kernel::{Body, CylinderFace, FaceSurface, FaceSurfaceKind};
 #[cfg(not(feature = "solidcore"))]
 use solidcraft_kernel::EdgeCurveKind;
 use solidcraft_ui_text::{format as localize, tr_by_id};
@@ -31,7 +31,9 @@ pub struct KnurlFace {
     /// Cylinder length in millimetres.
     pub length: f64,
     stock: Body,
-    cylinder: CylinderFace,
+    index: usize,
+    cylinder: Option<CylinderFace>,
+    planar_edges: Vec<String>,
     direct_stock: bool,
     bore_radius: Option<f64>,
 }
@@ -53,15 +55,31 @@ pub fn knurl_face(body: &ModelBody, face: usize) -> Result<KnurlFace> {
     if face >= stock.face_count() {
         return Err(validation_error("knurl.validation.invalid_face_reference"));
     }
-    let cylinder = solidcraft_kernel::exact_cylinder_face(stock, face)
-        .filter(|cylinder| !cylinder.internal)
-        .ok_or_else(|| validation_error("knurl.validation.external_cylinder"))?;
-    solidcraft_kernel::cylinder_between_rims(stock, face).ok_or_else(|| validation_error("knurl.validation.circular_rims"))?;
     let names = solidcraft_doc::naming::face_names(body);
     let name = names.get(face).filter(|name| !name.is_empty()).ok_or_else(|| validation_error("knurl.validation.invalid_face_reference"))?;
     if names.iter().filter(|other| *other == name).count() != 1 {
         return Err(validation_error("knurl.validation.invalid_face_reference"));
     }
+    if stock.planar_face(face).is_some() {
+        return Ok(KnurlFace {
+            body: body.name.clone(), face: name.clone(), diameter: 0.0, length: 0.0, stock: stock.clone(),
+            index: face, cylinder: None, planar_edges: solidcraft_doc::naming::edge_names(body), direct_stock: false, bore_radius: None,
+        });
+    }
+    let cylinder = solidcraft_kernel::exact_cylinder_face(stock, face).ok_or_else(|| {
+        let key = match solidcraft_kernel::face_surface_kind(stock, face) {
+            FaceSurfaceKind::Analytic(FaceSurface::Cone { .. }) => "knurl.validation.surface_conical",
+            FaceSurfaceKind::Analytic(FaceSurface::Sphere { .. }) => "knurl.validation.surface_spherical",
+            FaceSurfaceKind::Analytic(FaceSurface::Torus { .. }) => "knurl.validation.surface_toroidal",
+            FaceSurfaceKind::Spline => "knurl.validation.surface_freeform",
+            _ => "knurl.validation.surface_unsupported",
+        };
+        validation_error(key)
+    })?;
+    if cylinder.internal {
+        return Err(validation_error("knurl.validation.surface_internal"));
+    }
+    solidcraft_kernel::cylinder_between_rims(stock, face).ok_or_else(|| validation_error("knurl.validation.circular_rims"))?;
     #[cfg(feature = "solidcore")]
     let (direct_stock, bore_radius) = {
         use solidcraft_kernel::knurl::{CylindricalStock, cylindrical_stock};
@@ -95,7 +113,9 @@ pub fn knurl_face(body: &ModelBody, face: usize) -> Result<KnurlFace> {
         diameter: diameter(cylinder.radius),
         length: Vec2::new(cylinder.end, 0.0).dist(Vec2::new(cylinder.start, 0.0)),
         stock: stock.clone(),
-        cylinder,
+        index: face,
+        cylinder: Some(cylinder),
+        planar_edges: Vec::new(),
         direct_stock,
         bore_radius,
     })
@@ -146,6 +166,16 @@ fn collect<T>(result: Result<T>, blocking: &mut Vec<EngineError>) -> Option<T> {
 }
 
 impl KnurlFace {
+    /// Whether the current exact target lies on a plane.
+    pub fn is_planar(&self) -> bool {
+        self.cylinder.is_none()
+    }
+
+    /// Exact edge name on this target's stock, for a planar reference pick.
+    pub fn planar_reference_name(&self, index: usize) -> Option<&str> {
+        self.planar_edges.get(index).map(String::as_str)
+    }
+
     /// Evaluate the request for UI readouts and report independent refusals.
     pub fn assess(&self, session: &Session, params: &Value) -> KnurlAssessment {
         let mut view = KnurlAssessment::default();
@@ -184,13 +214,73 @@ impl KnurlFace {
                     localize("knurl.validation.helix_range", &[("requested", &format!("{:.4}", value.to_degrees()))])))
             })
         } else { Ok(0.0) }, errors);
+        let offset_label = if self.cylinder.is_some() { "ui.offset" } else { "knurl.ui.planar_inset" };
         let offset = collect(optional_expr(params, "offset", CMD).and_then(|expr| {
-            expr.as_ref().map(|e| length(session, e, "ui.offset")).transpose().map(|value| value.unwrap_or(0.0))
+            expr.as_ref().map(|e| length(session, e, offset_label)).transpose().map(|value| value.unwrap_or(0.0))
         }), errors);
         let band_length = collect(optional_expr(params, "length", CMD).and_then(|expr| {
             expr.as_ref().map(|e| length(session, e, "ui.length")).transpose()
         }), errors);
         let full_length = params.get("full_length").and_then(Value::as_bool).unwrap_or(false);
+        let Some(cylinder) = self.cylinder else {
+            let value = |field, label| {
+                optional_expr(params, field, CMD)?.as_ref().map(|expr| length(session, expr, label)).transpose()
+            };
+            let origin_x = collect(value("planar_origin_x", "knurl.ui.planar_origin_x"), errors);
+            let origin_y = collect(value("planar_origin_y", "knurl.ui.planar_origin_y"), errors);
+            let width = collect(value("planar_width", "ui.width"), errors);
+            let extent = width.zip(band_length).zip(offset).and_then(|((width, length), offset)| {
+                if full_length == length.is_some() {
+                    errors.push(validation_error("knurl.validation.planar_full_face"));
+                    None
+                } else {
+                    collect(solidcraft_doc::planar_knurl_extent(width, length, offset, tolerance)
+                        .map_err(|_| {
+                            if offset < 0.0 {
+                                bad(CMD, localize("knurl.validation.planar_inset_nonnegative",
+                                    &[("requested", &diagnostic_length(&session.doc, offset))]))
+                            } else {
+                                validation_error("knurl.validation.planar_full_face")
+                            }
+                        }), errors).map(|extent| (extent, offset))
+                }
+            });
+            let cosmetic = params.get("representation").and_then(Value::as_str) == Some("cosmetic");
+            view.effective_pitch = pitch;
+            let rotation = collect(angle_value("planar_rotation", "knurl.ui.planar_rotation", "0 deg"), errors);
+            let reference = collect(params.get("planar_reference").and_then(Value::as_str).map(|name| {
+                solidcraft_doc::planar_knurl_edge(&self.planar_edges, name)
+                    .ok_or_else(|| validation_error("knurl.validation.planar_reference"))
+            }).transpose(), errors);
+            let frame = reference.zip(origin_x).zip(origin_y).and_then(|((edge, x), y)| {
+                let origin = Vec2::new(x.unwrap_or_default(), y.unwrap_or_default());
+                collect(solidcraft_doc::planar_knurl_frame(&self.stock, self.index, edge, origin, tolerance)
+                    .map_err(|_| validation_error("knurl.validation.planar_reference")), errors)
+            });
+            if let (Some(pitch), Some(depth), Some(angle), Some(pattern), Some(helix), Some(rotation)) = (pitch, depth, angle, pattern, helix, rotation)
+                && let Some(plan) = collect(planar::Plan::new(pattern.mathematical(), pitch, depth, angle, rotation,
+                    pattern.uses_helix().then_some(helix), tolerance).map_err(|reason| {
+                        if reason == cad_geom::knurl::Refusal::Land {
+                            bad(CMD, localize("knurl.validation.overlap_values", &[
+                                ("pitch", &diagnostic_length(&session.doc, pitch)), ("depth", &diagnostic_length(&session.doc, depth)),
+                            ]))
+                        } else { validation_error("knurl.validation.size") }
+                    }), errors)
+                && let Some((frame, (extent, inset))) = frame.zip(extent)
+            {
+                view.groove_count = collect(solidcraft_doc::planar_groove_count(&self.stock, self.index, frame, plan, extent, inset, tolerance)
+                    .map_err(|error| bad(CMD, error.to_string())), errors);
+                if !cosmetic {
+                    collect(solidcraft_kernel::assess_planar_knurl(&self.stock, self.index, frame, plan, extent, inset, pattern.mathematical(), depth)
+                        .map_err(|error| bad(CMD, error.to_string())), errors);
+                } else if let Some(requested) = view.groove_count.filter(|count| *count > COSMETIC_KNURL_GROOVES) {
+                    errors.push(bad(CMD, localize("knurl.validation.planar_density", &[
+                        ("requested", &requested.to_string()), ("limit", &COSMETIC_KNURL_GROOVES.to_string()),
+                    ])));
+                }
+            }
+            return view;
+        };
         let band = offset.zip(band_length).and_then(|(offset, band_length)| {
             collect(if full_length == band_length.is_some() || (full_length && offset != 0.0) {
                 Err(validation_error("knurl.validation.axial_extent"))
@@ -235,7 +325,7 @@ impl KnurlFace {
             else if advanced { (diagonal::MAX_GROOVES, 0) }
             else { (straight_limit(direct), 0) };
         let fit = pitch.zip(helix).and_then(|(pitch, helix)| {
-            let fit = fit_pitch(self.cylinder.radius, pitch, helix).map_err(|error| match error {
+            let fit = fit_pitch(cylinder.radius, pitch, helix).map_err(|error| match error {
                 cad_geom::knurl::Refusal::GrooveLimit => bad(CMD, localize("knurl.validation.pitch_closure", &[
                     ("requested", &diagnostic_length(&session.doc, pitch)), ("limit", &limit.to_string()),
                 ])),
@@ -249,16 +339,16 @@ impl KnurlFace {
             errors.push(density_error(&session.doc, fit, limit, cosmetic));
         }
         let depth = depth.and_then(|depth| {
-            let root = self.cylinder.radius - depth;
+            let root = cylinder.radius - depth;
             if root <= tolerance {
-                errors.push(wall_error(&session.doc, self.cylinder.radius - tolerance, depth));
+                errors.push(wall_error(&session.doc, cylinder.radius - tolerance, depth));
                 return None;
             }
             view.root_diameter = Some(diameter(root));
             if !advanced && !cosmetic && let Some(bore) = self.bore_radius.filter(|&bore| root <= bore + tolerance) {
                 errors.push(bad(CMD, localize("knurl.validation.bore_wall_values", &[
                     ("depth", &diagnostic_length(&session.doc, depth)),
-                    ("limit", &diagnostic_length(&session.doc, self.cylinder.radius - bore - tolerance)),
+                    ("limit", &diagnostic_length(&session.doc, cylinder.radius - bore - tolerance)),
                 ])));
             }
             Some(depth)
@@ -271,7 +361,7 @@ impl KnurlFace {
             // Family and crossing counts describe the periodic layout even when
             // the requested depth or angle made its relief impossible.
             let input = |depth, angle| Input {
-                pattern: pattern.mathematical(), radius: self.cylinder.radius, height: self.length,
+                pattern: pattern.mathematical(), radius: cylinder.radius, height: self.length,
                 pitch, depth, angle, helix_angle: pattern.uses_helix().then_some(beta), offset: lo, length: hi - lo,
                 phase: 0.0, protected_radius: 0.0, tolerance, max_grooves: u32::MAX, max_intersections: u64::MAX,
             };
@@ -281,7 +371,7 @@ impl KnurlFace {
                         ("pitch", &diagnostic_length(&session.doc, pitch)),
                         ("depth", &diagnostic_length(&session.doc, depth)),
                     ])),
-                    cad_geom::knurl::Refusal::Wall => wall_error(&session.doc, self.cylinder.radius - tolerance, depth),
+                    cad_geom::knurl::Refusal::Wall => wall_error(&session.doc, cylinder.radius - tolerance, depth),
                     cad_geom::knurl::Refusal::InvalidSize => validation_error("knurl.validation.size"),
                     other => bad(CMD, other.to_string()),
                 }), errors)
@@ -329,9 +419,9 @@ impl KnurlFace {
                 ])));
             }
         } else if let (Some(pitch), Some(depth), Some(angle)) = (pitch, depth, angle)
-            && let Some(profile) = collect(Profile::new(self.cylinder.radius, pitch, depth, angle.to_degrees(), tolerance, u32::MAX).map_err(|error| {
+            && let Some(profile) = collect(Profile::new(cylinder.radius, pitch, depth, angle.to_degrees(), tolerance, u32::MAX).map_err(|error| {
                 match error {
-                    Refusal::Wall => wall_error(&session.doc, self.cylinder.radius - tolerance, depth),
+                    Refusal::Wall => wall_error(&session.doc, cylinder.radius - tolerance, depth),
                     Refusal::Land => bad(CMD, localize("knurl.validation.overlap_values", &[
                         ("pitch", &diagnostic_length(&session.doc, pitch)), ("depth", &diagnostic_length(&session.doc, depth)),
                     ])),
@@ -355,7 +445,8 @@ impl KnurlFace {
         if let Some(error) = view.blocking.into_iter().next() {
             return Err(error);
         }
-        match (view.groove_count, view.effective_pitch, view.root_diameter) {
+        let root = if self.is_planar() { Some(0.0) } else { view.root_diameter };
+        match (view.groove_count, view.effective_pitch, root) {
             (Some(groove_count), Some(effective_pitch), Some(root_diameter)) => Ok(KnurlReport { groove_count, effective_pitch, root_diameter }),
             _ => Err(validation_error("knurl.validation.size")),
         }

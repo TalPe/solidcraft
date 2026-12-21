@@ -2,9 +2,10 @@
 
 use cad_geom::knurl::{Pattern, planar::Plan};
 use cad_geom::plane_geom::PlaneGeom;
+use cad_geom::vec_geom::Vec2Geom;
 use cad_geom::vector::square_or_parallel_to_any;
 use solidcore_ops::knurl::planar_cuts;
-use solidcore_record::{Loop2, Plane, Region2, Vec2};
+use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2};
 
 use super::crossing::{crossed, genealogy, join_family, remove, tag_generated_tool};
 use super::{Body, BodyHistory, BoolOp, Result, check_cancelled, checked_knurl_volume, invalid};
@@ -15,6 +16,7 @@ struct Prepared {
     profile: Option<Region2>,
     count: u32,
     tolerance: f64,
+    direct: Option<super::planar_single::Stock>,
 }
 
 fn recessed(pattern: Pattern) -> bool {
@@ -51,7 +53,46 @@ fn matching_prism_caps(body: &Body, frame: &Plane, tolerance: f64) -> Result<Opt
     Ok(Some((bottom.level, top.level, top.regions.clone())))
 }
 
-fn prepare(body: &Body, face: usize, frame: Plane, plan: Plan, size: Option<Vec2>, pattern: Pattern, depth: f64) -> Result<Prepared> {
+/// Pack a checked setback's boundaries for display.
+pub fn planar_relief_mask(regions: &[Region2]) -> Result<Vec<[[f32; 4]; 2]>> {
+    planar_cuts::relief_mask(regions).map_err(|error| invalid(error.to_string()))
+}
+
+/// Apply a checked exact setback to every boundary, including holes.
+pub fn inset_planar_regions(regions: Vec<Region2>, inset: f64, tolerance: f64) -> Result<Vec<Region2>> {
+    if inset == 0.0 {
+        return Ok(regions);
+    }
+    if !inset.is_finite() || inset <= tolerance {
+        return Err(invalid("The boundary offset must be zero or greater than the geometry tolerance."));
+    }
+    let refusal = || invalid(format!("Boundary offset {inset:.6} mm collapses or crosses a loop. Reduce it or choose a simpler face."));
+    let offset = |boundary: &Loop2| -> Result<Loop2> {
+        let moved = crate::offset_loop(boundary, -inset).map_err(|_| refusal())?;
+        if boundary.segs.iter().zip(&moved).any(|(source, offset)| {
+            matches!((source, offset), (Seg2::Line { a, b }, Some(Seg2::Line { a: c, b: d })) if (*b - *a).dot(*d - *c) <= 0.0)
+        }) {
+            return Err(refusal());
+        }
+        Ok(Loop2 { segs: moved.into_iter().flatten().collect() })
+    };
+    let mut output = Vec::with_capacity(regions.len());
+    for source in regions {
+        let inset_region = Region2 {
+            outer: offset(&source.outer)?,
+            holes: source.holes.iter().map(offset).collect::<Result<_>>()?,
+        };
+        if !cad_geom::simple_region::proven_simple(&inset_region, tolerance)
+            || !crate::planar_regions_boolean(std::slice::from_ref(&inset_region), &[source], BoolOp::Cut, tolerance)?.is_empty()
+        {
+            return Err(refusal());
+        }
+        output.push(inset_region);
+    }
+    Ok(output)
+}
+
+fn prepare(body: &Body, face: usize, frame: Plane, plan: Plan, size: Option<Vec2>, inset: f64, pattern: Pattern, depth: f64) -> Result<Prepared> {
     if !super::supports_stock(body) || body.is_surface() || body.is_mesh() || body.material_region_count() != 1 {
         return Err(invalid("Select a planar cap on one closed SolidCore solid."));
     }
@@ -72,14 +113,24 @@ fn prepare(body: &Body, face: usize, frame: Plane, plan: Plan, size: Option<Vec2
     if !difference.is_empty() {
         return Err(invalid("Select an unsplit cap so the pattern has a unique stock region."));
     }
-    let profile = size.map(|size| {
+    let setback = inset != 0.0;
+    let target = inset_planar_regions(target.regions, inset, tolerance)?;
+    let rectangle = size.map(|size| {
         let half = size * 0.5;
         Region2 { outer: Loop2::polygon(&[-half, Vec2::new(half.x, -half.y), half, Vec2::new(-half.x, half.y)]), holes: Vec::new() }
     });
-    let regions = if let Some(profile) = &profile {
-        crate::planar_regions_boolean(&target.regions, std::slice::from_ref(profile), BoolOp::Intersect, tolerance)?
+    let regions = if let Some(rectangle) = &rectangle {
+        crate::planar_regions_boolean(&target, std::slice::from_ref(rectangle), BoolOp::Intersect, tolerance)?
     } else {
-        target.regions
+        target
+    };
+    let profile = if setback {
+        let [region] = regions.as_slice() else {
+            return Err(invalid("The inset and extent must leave one connected region. Reduce the boundary offset or move the extent."));
+        };
+        Some(region.clone())
+    } else {
+        rectangle
     };
     if regions.is_empty() {
         return Err(invalid("The planar extent misses the face. Move the pattern origin or increase the extent."));
@@ -89,35 +140,55 @@ fn prepare(body: &Body, face: usize, frame: Plane, plan: Plan, size: Option<Vec2
     if counts.contains(&0) {
         return Err(invalid("A groove family misses the extent. Move the origin or increase the extent."));
     }
-    if count > planar_cuts::MAX_STARTS {
+    let crossing_limit = if recessed(pattern) { planar_cuts::MAX_RECESSED_CELLS } else { planar_cuts::MAX_RAISED_CELLS };
+    let crossings = match counts.as_slice() {
+        [first, second] => u64::from(*first) * u64::from(*second),
+        _ => 0,
+    };
+    let needs_direct = count > planar_cuts::MAX_STARTS || crossings > crossing_limit;
+    let rectangular = if needs_direct && size.is_none() && !setback {
+        super::planar_single::stock(body, face, frame, &regions, low, tolerance)
+    } else {
+        None
+    };
+    let direct = match rectangular {
+        Some(stock) if recessed(pattern) => super::planar_single::with_contained_pockets(stock, plan, tolerance)?,
+        Some(stock) if counts.len() == 1 => Some(stock),
+        _ => None,
+    };
+    let limit = if direct.is_some() { solidcore_ops::knurl::planar_single::MAX_GROOVES } else { planar_cuts::MAX_STARTS };
+    if count > limit {
         return Err(invalid(format!(
-            "{count} planar grooves requested. The current Modeled limit is {} per family. Increase the pitch or reduce the extent.",
-            planar_cuts::MAX_STARTS
+            "{count} planar grooves requested. The current Modeled limit for this face and extent is {limit} per family. Increase the pitch or reduce the extent."
         )));
     }
-    if let [first, second] = counts.as_slice() {
-        let requested = u64::from(*first) * u64::from(*second);
-        let limit = if recessed(pattern) { planar_cuts::MAX_RECESSED_CELLS } else { planar_cuts::MAX_RAISED_CELLS };
-        if requested > limit {
-            return Err(invalid(format!(
-                "{requested} candidate crossings. The current Modeled limit is {limit}. Increase the pitch or reduce the extent."
-            )));
-        }
+    if crossings > crossing_limit && direct.is_none() {
+        let action = if recessed(pattern) && size.is_none() && !setback {
+            " Increase the pitch. On rectangular stock you can also move the origin to keep the pockets clear of the boundary."
+        } else {
+            " Increase the pitch or reduce the extent."
+        };
+        return Err(invalid(format!(
+            "{crossings} candidate crossings. The current Modeled limit for this face and extent is {crossing_limit}.{action}"
+        )));
     }
-    Ok(Prepared { regions, profile, count, tolerance })
+    Ok(Prepared { regions, profile, count, tolerance, direct })
 }
 
 /// Check prismatic clearance and the qualified work envelope without making a cut.
-pub fn assess_planar(body: &Body, face: usize, frame: Plane, plan: Plan, size: Option<Vec2>, pattern: Pattern, depth: f64) -> Result<u32> {
-    Ok(prepare(body, face, frame, plan, size, pattern, depth)?.count)
+pub fn assess_planar(body: &Body, face: usize, frame: Plane, plan: Plan, size: Option<Vec2>, inset: f64, pattern: Pattern, depth: f64) -> Result<u32> {
+    Ok(prepare(body, face, frame, plan, size, inset, pattern, depth)?.count)
 }
 
 /// Produce one checked solid, with ancestry over the original stock.
-pub fn cut_planar(body: &Body, face: usize, frame: Plane, plan: Plan, size: Option<Vec2>, pattern: Pattern, depth: f64) -> Result<KnurlResult<Body>> {
-    let prepared = prepare(body, face, frame, plan, size, pattern, depth)?;
+pub fn cut_planar(body: &Body, face: usize, frame: Plane, plan: Plan, size: Option<Vec2>, inset: f64, pattern: Pattern, depth: f64) -> Result<KnurlResult<Body>> {
+    let prepared = prepare(body, face, frame, plan, size, inset, pattern, depth)?;
     let input = crate::validity(body);
     if !input.ok() || !matches!(input.smlib, Some(crate::SmlibCheck::Valid)) {
         return Err(invalid("The planar stock failed full geometry validation."));
+    }
+    if let Some(stock) = &prepared.direct {
+        return super::planar_single::cut(body, face, frame, plan, pattern, stock, prepared.count, prepared.tolerance);
     }
     let base = pattern_base(pattern);
     let mut families = Vec::new();

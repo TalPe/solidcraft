@@ -2,6 +2,7 @@
 
 pub mod cross;
 pub mod planar_cuts;
+pub mod planar_single;
 
 use cad_geom::knurl::{Plan, diagonal as geom};
 use solidcore::{

@@ -24,7 +24,7 @@ impl Rgb {
 
 pub struct SceneMesh {
     /// Lighting-only cylindrical bands keyed by the carried B-rep face.
-    pub relief: Vec<(u32, crate::surface::CylindricalRelief)>,
+    pub relief: Vec<(u32, crate::surface::SurfaceRelief)>,
     pub mesh: Arc<Mesh>,
     pub color: Rgb,
     /// Faces in colours of their own: (B-rep face index, colour, the finish the face is drawn

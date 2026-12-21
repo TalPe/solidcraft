@@ -110,7 +110,7 @@ pub struct Palette {
     /// PBR materials by palette index ([`Material`]); entries past its end, or with no
     /// material, are not PBR. Only the product preview has any.
     materials: Vec<Material>,
-    relief: std::collections::BTreeMap<u32, Vec<solidcraft_viewport::surface::CylindricalRelief>>,
+    relief: std::collections::BTreeMap<u32, Vec<solidcraft_viewport::surface::SurfaceRelief>>,
 }
 
 /// An opaque PBR surface for the entry of the same index: its linear base colour, metallic
@@ -263,10 +263,10 @@ impl Palette {
         }
     }
 
-    /// Add a lighting-only cylindrical band to a face's palette entry in timeline order.
-    pub fn set_cylindrical_relief(&mut self, entry: PaletteIndex, relief: solidcraft_viewport::surface::CylindricalRelief) {
+    /// Add a lighting-only pattern to a face's palette entry in timeline order.
+    pub fn set_surface_relief(&mut self, entry: PaletteIndex, relief: impl Into<solidcraft_viewport::surface::SurfaceRelief>) {
         if (entry.0 as usize) < self.entries.len() {
-            self.relief.entry(entry.0).or_default().push(relief);
+            self.relief.entry(entry.0).or_default().push(relief.into());
         }
     }
 
@@ -2637,7 +2637,13 @@ fn relief_atlas(palette: &Palette, first_row: u32, max_rows: u32) -> (std::colle
     let room = max_rows.saturating_sub(first_row).saturating_mul(PALETTE_WIDTH) as usize;
     for (&slot, bands) in &palette.relief {
         let count = bands.len();
-        if texels.len().saturating_add(count.saturating_mul(6)) > room {
+        let mask = |band: &solidcraft_viewport::surface::SurfaceRelief| match band {
+            solidcraft_viewport::surface::SurfaceRelief::Planar(relief) => relief.mask.len(),
+            solidcraft_viewport::surface::SurfaceRelief::Cylindrical(_) => 0,
+        };
+        let mut after_bands = texels.len().saturating_add(count.saturating_mul(6));
+        let end = bands.iter().fold(after_bands, |n, band| n.saturating_add(mask(band).saturating_mul(2)));
+        if end > room {
             break;
         }
         addresses.insert(slot, first + texels.len() as u32);
@@ -2646,7 +2652,18 @@ fn relief_atlas(palette: &Palette, first_row: u32, max_rows: u32) -> (std::colle
             if i == 0 {
                 data[5][2] = count as f32;
             }
+            let spans = mask(band);
+            if spans != 0 {
+                data[2][3] = (first + after_bands as u32) as f32;
+                data[5][3] = 1.0 + spans as f32;
+                after_bands += 2 * spans;
+            }
             texels.extend(data);
+        }
+        for band in bands.iter().rev() {
+            if let solidcraft_viewport::surface::SurfaceRelief::Planar(relief) = band {
+                texels.extend(relief.mask.iter().flatten().copied());
+            }
         }
     }
     texels.resize(texels.len().div_ceil(PALETTE_WIDTH as usize) * PALETTE_WIDTH as usize, [0.0; 4]);
@@ -7272,9 +7289,9 @@ mod tests {
     }
 
     #[test]
-    fn tinted_faces_keep_only_their_own_cylindrical_relief() {
+    fn tinted_faces_keep_only_their_own_surface_relief() {
         use super::*;
-        use solidcraft_viewport::surface::{CylindricalRelief, ReliefFamily};
+        use solidcraft_viewport::surface::{CylindricalRelief, PlanarRelief, ReliefFamily, SurfaceRelief};
 
         let stock = [130, 130, 130, 255];
         let tint = [80, 110, 220, 255];
@@ -7292,11 +7309,23 @@ mod tests {
             recessed: false,
         };
         let inverse = CylindricalRelief { recessed: true, ..relief };
-        model.set_cylindrical_relief(first, relief);
-        model.set_cylindrical_relief(first, inverse);
-        model.set_cylindrical_relief(second, inverse);
+        model.set_surface_relief(first, relief);
+        model.set_surface_relief(first, inverse);
+        let planar = PlanarRelief {
+            origin: [0., 0., 10.],
+            normal: [0., 0., 1.],
+            x: [1., 0., 0.],
+            family_normals: [Some([0., 1.]), Some([1., 0.])],
+            pitch: 1.,
+            extent: Some([8., 12.]),
+            mask: std::sync::Arc::from([[[0., 1., 0., 0.], [2., 2., 0., 0.]]]),
+            depth: 0.3,
+            half_mouth: 0.3,
+            recessed: true,
+        };
+        model.set_surface_relief(second, SurfaceRelief::Planar(planar.clone()));
         let temporary = model.intern([1, 2, 3, 255]);
-        model.set_cylindrical_relief(temporary, relief);
+        model.set_surface_relief(temporary, relief);
 
         let mut highlight = Palette::with_stable(vec![stock; 3]).with_stable_relief_from(&model);
         assert_eq!(highlight.relief_slots(0, 4).collect::<Vec<_>>(), [first, second]);
@@ -7308,8 +7337,13 @@ mod tests {
         assert_ne!(smooth, two);
         assert_eq!(highlight.get(one), Some(tint));
         assert_eq!(highlight.get(two), Some(tint));
-        assert_eq!(highlight.relief.get(&one.0).unwrap(), &[relief, inverse]);
-        assert_eq!(highlight.relief.get(&two.0).unwrap(), &[inverse]);
+        assert_eq!(highlight.relief.get(&one.0).unwrap(), &[SurfaceRelief::from(relief), SurfaceRelief::from(inverse)]);
+        assert_eq!(highlight.relief.get(&two.0).unwrap(), &[SurfaceRelief::from(planar)]);
+        let (addresses, texels) = relief_atlas(&highlight, 1, 10);
+        let start = (addresses[&two.0] - PALETTE_WIDTH) as usize;
+        assert_eq!(texels[start + 5][3], 2.);
+        let mask = texels[start + 2][3] as usize - PALETTE_WIDTH as usize;
+        assert_eq!(texels[mask..mask + 2], [[0., 1., 0., 0.], [2., 2., 0., 0.]]);
         assert!(!highlight.relief.contains_key(&smooth.0));
         assert_eq!(highlight.intern(tint), smooth);
     }

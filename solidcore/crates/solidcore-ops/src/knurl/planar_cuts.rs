@@ -107,3 +107,50 @@ pub fn family(
         profiles,
     })
 }
+
+/// Half-open scanline spans for drawing a line-and-arc trim. Each span has
+/// two texels: y bounds and kind, then line x endpoints or arc center/radius.
+pub fn relief_mask(regions: &[Region2]) -> Result<Vec<[[f32; 4]; 2]>> {
+    use solidcore_record::Seg2;
+    use std::f64::consts::{FRAC_PI_2, TAU};
+
+    let mut mask = Vec::new();
+    for region in regions {
+        for contour in std::iter::once(&region.outer).chain(&region.holes) {
+            for &segment in &contour.segs {
+                match segment {
+                    Seg2::Line { mut a, mut b } => {
+                        if b.y < a.y {
+                            std::mem::swap(&mut a, &mut b);
+                        }
+                        if (a.y as f32) < b.y as f32 {
+                            mask.push([[a.y as f32, b.y as f32, 0., 0.], [a.x as f32, b.x as f32, 0., 0.]]);
+                        }
+                    }
+                    Seg2::Arc { center, radius, start, sweep } if sweep.abs() <= TAU + 1e-12 => {
+                        let start = start.rem_euclid(TAU);
+                        let end = start + sweep;
+                        let [lower, upper] = [start.min(end), start.max(end)];
+                        let mut cuts = vec![lower, upper];
+                        cuts.extend((-4..=8).map(|k| f64::from(k) * FRAC_PI_2).filter(|&x| lower < x && x < upper));
+                        cuts.sort_by(f64::total_cmp);
+                        for interval in cuts.windows(2) {
+                            let [left, right] = [interval[0], interval[1]];
+                            let y = [left, right].map(|angle| (center.y + radius * cad_geom::det::sin(angle)) as f32);
+                            let [lo, hi] = [y[0].min(y[1]), y[0].max(y[1])];
+                            if lo < hi {
+                                let branch = cad_geom::det::cos((left + right) * 0.5).signum() as f32;
+                                mask.push([[lo, hi, branch, 0.], [center.x as f32, center.y as f32, radius as f32, 0.]]);
+                            }
+                        }
+                    }
+                    _ => return Err(refused("A cosmetic inset requires straight or circular trim segments.")),
+                }
+            }
+        }
+    }
+    if mask.is_empty() || mask.iter().flatten().flatten().any(|value| !value.is_finite()) {
+        return Err(refused("The boundary offset cannot be displayed at these coordinates."));
+    }
+    Ok(mask)
+}

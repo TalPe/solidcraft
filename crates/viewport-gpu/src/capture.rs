@@ -894,7 +894,7 @@ pub fn scene_geometry(scene: &Scene) -> GpuScene {
                 relief_palettes.insert(*face, entry);
                 entry
             };
-            Arc::make_mut(&mut sc.palette).set_cylindrical_relief(entry, *relief);
+            Arc::make_mut(&mut sc.palette).set_surface_relief(entry, relief.clone());
         }
         for (ti, t) in mesh.triangles.iter().enumerate() {
             let (colour, finish) = mesh.tri_face.get(ti).copied().and_then(|f| faces.get(&f).copied()).unwrap_or((m.color, m.finish.as_ref()));

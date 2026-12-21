@@ -795,7 +795,7 @@ fn planar_knurl_preserves_underside_blend_ancestry_for_all_patterns() -> TestRes
         (Pattern::CrossRecessed, None),
     ] {
         let plan = Plan::new(pattern, 2.0, 0.3, FRAC_PI_2, 0.0, angle, kernel::knurl::band_tolerance(&stock))?;
-        let cut = kernel::knurl::cut_planar(&stock, target, frame, plan, None, pattern, 0.3)?;
+        let cut = kernel::knurl::cut_planar(&stock, target, frame, plan, None, 0., pattern, 0.3)?;
         let history = cut.body.history().ok_or("missing unary Knurl history")?;
         let volume = cut.body.volume_at(1e-8).ok_or("missing Knurl volume")?;
         assert_eq!(history.edges.iter().filter(|edge| edge.origins.contains(&source)).count(), 1, "{pattern:?}");

@@ -5,11 +5,12 @@
 
 use std::f64::consts::{FRAC_PI_2, PI};
 
-use cad_values::Vec2;
+use cad_values::{Plane, Vec2, Vec3};
 
 use super::{Pattern, Refusal, distance_to_period, validate_land};
 use crate::det::DetMath;
-use crate::vec_geom::Vec2Geom;
+use crate::plane_geom::PlaneGeom;
+use crate::vec_geom::{Vec2Geom, Vec3Geom};
 
 /// Unclipped groove geometry at the specified chart origin.
 #[derive(Clone, Copy, Debug)]
@@ -146,4 +147,14 @@ impl Plan {
             Ok(self.pattern.combine_removal(first, removal(normal)?))
         })
     }
+}
+
+/// Orient a chart along an exact straight boundary edge, keeping its origin and exterior normal.
+pub fn align_to_edge(frame: Plane, [start, end]: [Vec3; 2], tolerance: f64) -> Option<Plane> {
+    if frame.height(start).abs() > tolerance || frame.height(end).abs() > tolerance {
+        return None;
+    }
+    let local = frame.to_local(end) - frame.to_local(start);
+    let direction = frame.dir_to_world(local.unit_above(tolerance)?);
+    Plane::new(frame.origin, direction, frame.normal().cross(direction))
 }

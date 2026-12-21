@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use cad_values::Vec3;
 use solidcraft_doc::{KnurlMark, ModelBody, ThreadInfo};
 use solidcraft_geom::Mesh;
-use solidcraft_viewport::surface::CylindricalRelief;
+use solidcraft_viewport::surface::SurfaceRelief;
 
 /// Shared upper bound for cosmetic strokes in one viewport/snapshot scene.
 pub const MAX_SCENE_SEGMENTS: usize = 65_536;
@@ -179,8 +179,23 @@ fn knurl_carriers<'a>(
         return None;
     }
     let mut carriers = Vec::new();
+    let planar_names = marks.iter().any(|mark| mark.planar_face().is_some()).then(|| solidcraft_doc::naming::face_names(body));
+    let cylindrical = marks.iter().any(|mark| mark.planar_face().is_none());
     for index in faces {
-        if !budget.spend((index as usize).saturating_add(marks.len()).saturating_add(1)) {
+        if !budget.spend(marks.len().saturating_add(1)) {
+            return None;
+        }
+        if let Some(name) = planar_names.as_ref().and_then(|names| names.get(index as usize)) {
+            let mut named = marks.iter().copied().filter(|mark| mark.planar_face() == Some(name.as_str())).peekable();
+            if named.peek().is_some() && body.body.planar_face(index as usize).is_some() {
+                carriers.extend(named.map(|mark| (index, mark)));
+                continue;
+            }
+        }
+        if !cylindrical {
+            continue;
+        }
+        if !budget.spend(index as usize) {
             return None;
         }
         let Some(solidcraft_kernel::FaceSurface::Cylinder { origin, axis, radius }) =
@@ -208,7 +223,7 @@ pub fn knurl_mesh(body: &ModelBody, mesh: &Mesh, marks: &[&KnurlMark], budget: &
 }
 
 /// Pass the analytically fitted display parameters for each exact carrier into a GPU scene.
-pub fn knurl_relief(body: &ModelBody, marks: &[&KnurlMark], budget: &mut Budget) -> Vec<(u32, CylindricalRelief)> {
+pub fn knurl_relief(body: &ModelBody, marks: &[&KnurlMark], budget: &mut Budget) -> Vec<(u32, SurfaceRelief)> {
     let faces = (0..body.body.face_count()).filter_map(|index| u32::try_from(index).ok());
     let Some(carriers) = knurl_carriers(body, faces, marks, budget) else { return Vec::new(); };
     carriers.into_iter().filter_map(|(index, mark)| mark.relief_shader_data().map(|relief| (index, relief))).collect()

@@ -569,3 +569,59 @@ impl CylindricalRelief {
         ]
     }
 }
+
+/// Periodic lighting profile in an oriented plane. The carrier triangles
+/// restrict the mark to the actual face boundary and its holes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlanarRelief {
+    pub origin: [f32; 3],
+    pub normal: [f32; 3],
+    pub x: [f32; 3],
+    pub family_normals: [Option<[f32; 2]>; 2],
+    pub extent: Option<[f32; 2]>,
+    /// Optional two-texel scanline spans for the exact inset trim.
+    pub mask: std::sync::Arc<[[[f32; 4]; 2]]>,
+    pub pitch: f32,
+    pub depth: f32,
+    pub half_mouth: f32,
+    pub recessed: bool,
+}
+
+/// Lighting-only surface mapping for one periodic pattern.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SurfaceRelief {
+    Cylindrical(CylindricalRelief),
+    Planar(PlanarRelief),
+}
+
+impl From<CylindricalRelief> for SurfaceRelief {
+    fn from(relief: CylindricalRelief) -> Self {
+        Self::Cylindrical(relief)
+    }
+}
+
+impl SurfaceRelief {
+    /// The tag in the last texel distinguishes exactly the coordinate mapping.
+    pub fn texels(&self) -> [[f32; 4]; 6] {
+        match self {
+            Self::Cylindrical(relief) => relief.texels(),
+            Self::Planar(relief) => {
+                let [ox, oy, oz] = relief.origin;
+                let [nx, ny, nz] = relief.normal;
+                let [xx, xy, xz] = relief.x;
+                let normals = relief.family_normals.map(|family| {
+                    family.map_or([0.; 4], |[a, b]| [a, b, relief.pitch, relief.half_mouth])
+                });
+                let [width, length] = relief.extent.unwrap_or([0.; 2]);
+                [
+                    [ox, oy, oz, width * 0.5],
+                    [nx, ny, nz, length * 0.5],
+                    [xx, xy, xz, 0.],
+                    normals[0],
+                    normals[1],
+                    [relief.depth, f32::from(relief.recessed as u8), 0., 1.],
+                ]
+            }
+        }
+    }
+}

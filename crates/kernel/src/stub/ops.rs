@@ -74,15 +74,23 @@ pub fn straight_knurl(_body: &Body, _face: usize, _request: crate::KnurlRequest)
     refused("straight knurl")
 }
 
+pub fn inset_planar_knurl(_regions: Vec<cad_values::Region2>, _inset: f64, _tolerance: f64) -> Result<Vec<cad_values::Region2>> {
+    refused("planar knurl")
+}
+
+pub fn planar_knurl_relief_mask(_regions: &[cad_values::Region2]) -> Result<Vec<[[f32; 4]; 2]>> {
+    refused("planar knurl")
+}
+
 pub fn assess_planar_knurl(
-    _body: &Body, _face: usize, _frame: cad_values::Plane, _plan: cad_geom::knurl::planar::Plan, _size: Option<cad_values::Vec2>,
+    _body: &Body, _face: usize, _frame: cad_values::Plane, _plan: cad_geom::knurl::planar::Plan, _size: Option<cad_values::Vec2>, _inset: f64,
     _pattern: cad_geom::knurl::Pattern, _depth: f64,
 ) -> Result<u32> {
     refused("planar knurl")
 }
 
 pub fn planar_knurl(
-    _body: &Body, _face: usize, _frame: cad_values::Plane, _plan: cad_geom::knurl::planar::Plan, _size: Option<cad_values::Vec2>,
+    _body: &Body, _face: usize, _frame: cad_values::Plane, _plan: cad_geom::knurl::planar::Plan, _size: Option<cad_values::Vec2>, _inset: f64,
     _pattern: cad_geom::knurl::Pattern, _depth: f64,
 ) -> Result<crate::KnurlResult> {
     refused("planar knurl")

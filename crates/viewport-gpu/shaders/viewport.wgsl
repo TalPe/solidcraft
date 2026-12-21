@@ -1330,17 +1330,46 @@ fn groove_normal_gradient(family: vec4<f32>, uv: vec2<f32>, dx: vec2<f32>, dy: v
         return vec3<f32>(0.0);
     }
     let axis = select(vec2<f32>(0.0, 1.0), vec2<f32>(1.0, -family.x), family.y > 0.0);
-    let pitch = abs(family.y);
-    let phase = dot(uv, axis) - family.z;
+    return relief_gradient(axis, abs(family.y), family.z, family.w, uv, dx, dy, depth);
+}
+
+fn relief_gradient(axis: vec2<f32>, pitch: f32, offset: f32, half_mouth: f32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, depth: f32) -> vec3<f32> {
+    let phase = dot(uv, axis) - offset;
     let delta = phase - pitch * floor(phase / pitch + 0.5);
-    if (abs(delta) >= family.w) {
+    if (abs(delta) >= half_mouth) {
         return vec3<f32>(0.0);
     }
-    let angle = 3.141592653589793 * delta / family.w;
+    let angle = 3.141592653589793 * delta / half_mouth;
     let frequency = (abs(dot(dx, axis)) + abs(dot(dy, axis))) / pitch;
     let filtered = 1.0 - smoothstep(0.2, 0.85, frequency);
-    let tilt = -0.42 * depth * sin(angle) * filtered / family.w;
+    let tilt = -0.42 * depth * sin(angle) * filtered / half_mouth;
     return vec3<f32>(1.0 + cos(angle), tilt * axis);
+}
+
+fn planar_groove_gradient(family: vec4<f32>, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, depth: f32) -> vec3<f32> {
+    if (family.z <= 0.0 || family.w <= 0.0) {
+        return vec3<f32>(0.0);
+    }
+    return relief_gradient(family.xy, family.z, 0.0, family.w, uv, dx, dy, depth);
+}
+
+// An even–odd ray through the exact line and circular pieces of the trim.
+fn inset_contains(point: vec2<f32>, offset: u32, count: u32) -> bool {
+    var inside = false;
+    for (var i = 0u; i < count; i++) {
+        let bounds = relief_texel(offset + 2u * i);
+        if (point.y < bounds.x || point.y >= bounds.y) {
+            continue;
+        }
+        let shape = relief_texel(offset + 2u * i + 1u);
+        var contact = mix(shape.x, shape.y, (point.y - bounds.x) / (bounds.y - bounds.x));
+        if (bounds.z != 0.0) {
+            let dy = point.y - shape.y;
+            contact = shape.x + bounds.z * sqrt(max(0.0, shape.z * shape.z - dy * dy));
+        }
+        inside = inside != (contact > point.x);
+    }
+    return inside;
 }
 
 fn relief_normal(i: TOut, normal: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>) -> vec3<f32> {
@@ -1357,12 +1386,29 @@ fn relief_normal(i: TOut, normal: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>) -> ve
         let upper = relief_texel(at + 2u);
         let axis = turned_by(motion, lower.xyz);
         let relative = i.wp - placed_by(motion, origin.xyz);
+        let zero = turned_by(motion, upper.xyz);
+        let quarter = cross(axis, zero);
+        let opt = relief_texel(at + 5u);
+        if (opt.w > 0.5) {
+            let uv = vec2<f32>(dot(relative, zero), dot(relative, quarter));
+            if (origin.w > 0.0 && (abs(uv.x) > origin.w || abs(uv.y) > lower.w)) {
+                continue;
+            }
+            if (opt.w > 1.5 && !inset_contains(uv, u32(upper.w), u32(opt.w) - 1u)) {
+                continue;
+            }
+            let du = vec2<f32>(dot(dx, zero), dot(dx, quarter));
+            let dv = vec2<f32>(dot(dy, zero), dot(dy, quarter));
+            let a = planar_groove_gradient(relief_texel(at + 3u), uv, du, dv, opt.x);
+            let b = planar_groove_gradient(relief_texel(at + 4u), uv, du, dv, opt.x);
+            let choose_a = select(a.x >= b.x, a.x <= b.x, opt.y > 0.5);
+            let gradient = select(b.yz, a.yz, choose_a);
+            return normalize(normal + zero * gradient.x + quarter * gradient.y);
+        }
         let z = dot(relative, axis);
         if (z < lower.w || z > upper.w) {
             continue;
         }
-        let zero = turned_by(motion, upper.xyz);
-        let quarter = cross(axis, zero);
         let angular = vec2<f32>(dot(relative, zero), dot(relative, quarter));
         let uv = vec2<f32>(atan2(angular.y, angular.x) * origin.w, z - lower.w);
         // Use derivatives of the Cartesian chart to filter without an angular
@@ -1370,7 +1416,6 @@ fn relief_normal(i: TOut, normal: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>) -> ve
         let tangent = (angular.x * quarter - angular.y * zero) * origin.w / max(dot(angular, angular), 1e-16);
         let du = vec2<f32>(dot(dx, tangent), dot(dx, axis));
         let dv = vec2<f32>(dot(dy, tangent), dot(dy, axis));
-        let opt = relief_texel(at + 5u);
         let a = groove_normal_gradient(relief_texel(at + 3u), uv, du, dv, opt.x);
         let b = groove_normal_gradient(relief_texel(at + 4u), uv, du, dv, opt.x);
         let choose_a = select(a.x >= b.x, a.x <= b.x, opt.y > 0.5);

@@ -4590,7 +4590,7 @@ fn body_scene(
                     && entry == slots.face(face as usize)
                     && entry != slots.body
                 {
-                    palette.set_cylindrical_relief(entry, relief);
+                    palette.set_surface_relief(entry, relief);
                 }
             }
         }

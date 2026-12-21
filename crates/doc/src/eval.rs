@@ -28,7 +28,7 @@ use solidcraft_kernel::{self as kernel, Body, BoolOp};
 use solidcraft_sketch::{CurveKind, Profile, SolveReport, find_profiles};
 
 use crate::drawing::cutting_line::CuttingLine;
-use crate::expr::{self, Kind, Value};
+use crate::expr::{self, Expr, Kind, Value};
 use crate::lineage::Traced;
 use crate::{
     AxisRef, DocError, Document, Feature, FeatureId, FeatureKind, HoleKind, Operation, PatternAddress, PatternKind, PatternMarker, PatternMember,
@@ -34529,7 +34529,7 @@ fn eval_feature_kind(
             st.bodies.splice(i..i + 1, bodies);
             Ok(())
         }
-        FeatureKind::Knurl { body, face, pattern, representation, helix_angle, pitch, depth, angle, offset, length } => {
+        FeatureKind::Knurl { body, face, pattern, representation, helix_angle, planar_rotation, planar_reference, planar_origin_x, planar_origin_y, planar_width, pitch, depth, angle, offset, length } => {
             use crate::knurl::KnurlPattern;
             if !pattern.is_available() {
                 return Err(DocError::Invalid(format!("knurl pattern `{}` is not implemented yet", pattern.id())));
@@ -34574,10 +34574,40 @@ fn eval_feature_kind(
                 None => mb.body.face_at_point(face.0)?,
             }
             .ok_or_else(|| DocError::Invalid("the knurl's face no longer exists on its target body".into()))?;
-            if !representation.is_modeled() {
+            let planar = mb.body.planar_face(index).is_some();
+            if !planar
+                && [planar_rotation.is_some(), planar_reference.is_some(), planar_origin_x.is_some(), planar_origin_y.is_some(), planar_width.is_some()]
+                    .into_iter().any(|value| value)
+            {
+                return Err(DocError::Invalid("Pattern orientation requires a planar target face".into()));
+            }
+            if !representation.is_modeled() || planar {
+                let rotation = planar_rotation.as_ref().map(|value| val(vals, value, Kind::Angle)).transpose()?.unwrap_or(0.0);
                 let helix = if pattern.uses_helix() { Some(beta()?) } else { None };
-                let (mark, report) = crate::knurl_mark::KnurlMark::create(f.id, &mb.name, &mb.body, index, *pattern, request, helix)?;
-                st.knurl_marks.push(mark);
+                let names = crate::naming::face_names(mb);
+                let face_name = names.get(index).ok_or_else(|| DocError::Invalid("The knurl's face has no stable reference".into()))?;
+                let reference = planar_reference.as_ref().map(|name| {
+                    crate::planar_knurl_edge(&crate::naming::edge_names(mb), name)
+                        .ok_or_else(|| DocError::Invalid("Reselect the planar reference edge".into()))
+                }).transpose()?;
+                let position = |value: &Option<Expr>| value.as_ref().map(|expr| val(vals, expr, Kind::Length)).transpose();
+                let placement = crate::knurl_mark::PlanarPlacement {
+                    origin: cad_values::Vec2::new(position(planar_origin_x)?.unwrap_or_default(), position(planar_origin_y)?.unwrap_or_default()),
+                    width: position(planar_width)?,
+                    rotation,
+                    reference,
+                };
+                let (mark, report) =
+                    crate::knurl_mark::KnurlMark::create(f.id, &mb.name, &mb.body, (index, face_name), *pattern, request, (helix, placement))?;
+                if representation.is_modeled() {
+                    let result = mark.cut_planar(&mb.body, index)?;
+                    let remade = mb.remade(Traced::step(result.body, &[&mb.traced()]));
+                    if let Some(slot) = st.bodies.get_mut(i) {
+                        *slot = remade;
+                    }
+                } else {
+                    st.knurl_marks.push(mark);
+                }
                 st.knurl_reports.insert(f.id, report);
                 return Ok(());
             }

@@ -25,7 +25,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         })
         .contract(&CONTRACT)
         .output(output_schema_for::<KnurlResult>)
-        .params("face: point [x,y,z] in mm or name from model.faces; body?: body name; pattern?: a registered Knurl identifier (default straight); representation?: modeled (default) or cosmetic; pitch, depth: length expressions; helix_angle?: angle to the cylinder axis for helical patterns (default 30 deg); angle?: included V-groove profile angle expression (default 90 deg); offset?: axial length expression (default 0); length: axial length expression, or full_length: true for the entire cylinder with zero offset. Returns groove_count and effective_pitch (mm), plus root_diameter (mm) for modeled Knurl."),
+        .params("face: point [x,y,z] in mm or name from model.faces; body?: body name; pattern?: a registered Knurl identifier (default straight); representation?: modeled (default) or cosmetic; pitch, depth: length expressions; helix_angle?: angle to the cylinder axis for helical patterns or planar diagonal direction (default 30 deg); planar_rotation?: rotate the planar pattern about the target face normal; planar_reference?: named straight boundary edge; angle?: included V-groove profile angle expression (default 90 deg); offset?: axial offset on cylinders or inward boundary setback on planar faces (default 0); length: the band or partial rectangle length, or full_length: true for the entire target. Returns groove_count and effective_pitch (mm), plus root_diameter (mm) for modeled Knurl."),
 ];
 
 pub(super) fn pattern_from_params(params: &Value) -> Result<KnurlPattern> {
@@ -46,6 +46,11 @@ fn knurl(s: &mut Session, p: &Value) -> Result<Value> {
     let depth = req_expr(CMD, p, "depth")?;
     let angle = super::features::optional_expr(p, "angle", CMD)?.unwrap_or_else(|| Expr::new("90 deg"));
     let helix_angle = super::features::optional_expr(p, "helix_angle", CMD)?;
+    let planar_rotation = super::features::optional_expr(p, "planar_rotation", CMD)?;
+    let planar_reference = str_(p, "planar_reference").map(str::to_owned);
+    let planar_origin_x = super::features::optional_expr(p, "planar_origin_x", CMD)?;
+    let planar_origin_y = super::features::optional_expr(p, "planar_origin_y", CMD)?;
+    let planar_width = super::features::optional_expr(p, "planar_width", CMD)?;
     if let Some(helix) = &helix_angle {
         if !pattern.uses_helix() {
             return Err(bad(CMD, "helix_angle is only available for helical patterns"));
@@ -70,8 +75,8 @@ fn knurl(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
     let start = length_value("offset", &offset)?;
-    if start < 0.0 || (full_length && start != 0.0) {
-        return Err(bad(CMD, "`offset` must be nonnegative and must be zero in full-length mode"));
+    if start < 0.0 {
+        return Err(bad(CMD, "`offset` must be nonnegative"));
     }
     let included = s.doc.eval(&angle, Kind::Angle).map_err(|e| bad(CMD, format!("angle: {e}")))?;
     if !(0.0 < included && included < std::f64::consts::PI) {
@@ -82,15 +87,21 @@ fn knurl(s: &mut Session, p: &Value) -> Result<Value> {
     let owner = super::face::single_face_owner(&input, pick, str_(p, "body"), CMD)?;
     let _local = crate::frames::local_geometry();
     let face = FacePick(super::face::face_ref(s, pick, Some(&owner.name), CMD)?);
+    if full_length && start != 0.0
+        && !owner.body.face_at_point(face.0).map_err(|error| bad(CMD, error.to_string()))?
+            .is_some_and(|index| owner.body.planar_face(index).is_some())
+    {
+        return Err(bad(CMD, "Use a zero axial offset for a full-length cylindrical band."));
+    }
     let body = BodyName(owner.definition_name().to_owned());
-    let mut out = add_feature_local(s, p, FeatureKind::Knurl { body, face, pattern, representation, helix_angle, pitch, depth, angle, offset, length })?;
+    let mut out = add_feature_local(s, p, FeatureKind::Knurl { body, face, pattern, representation, helix_angle, planar_rotation, planar_reference, planar_origin_x, planar_origin_y, planar_width, pitch, depth, angle, offset, length })?;
     if !s.construct_only {
         let id = out.get("feature").and_then(Value::as_u64).ok_or_else(|| EngineError::Internal(CMD.into(), "missing Knurl feature id".into()))?;
         let state = s.model.state();
         let metrics = state.knurl_reports.get(&id).ok_or_else(|| EngineError::Internal(CMD.into(), "missing Knurl measurements".into()))?;
         out["groove_count"] = json!(metrics.groove_count);
         out["effective_pitch"] = json!(metrics.effective_pitch);
-        if representation.is_modeled() {
+        if representation.is_modeled() && metrics.root_diameter > 0.0 {
             out["root_diameter"] = json!(metrics.root_diameter);
         }
     }
