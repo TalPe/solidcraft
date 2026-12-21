@@ -23,7 +23,10 @@ mod cross_direct;
 mod crossing;
 mod diagonal;
 mod direct;
+mod planar;
 mod single_skin;
+
+pub use planar::{assess_planar, cut_planar};
 
 pub use solidcore_ops::knurl::cross::{ring_clearance as cross_ring_clearance};
 pub use solidcore_ops::knurl::cross::{MAX_GROOVES as CROSS_DIRECT_LIMIT, MAX_INTERSECTIONS as CROSS_DIRECT_INTERSECTIONS, MIN_ANGULAR_GROOVES as CROSS_DIRECT_MIN_ANGULAR};

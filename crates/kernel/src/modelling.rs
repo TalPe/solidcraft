@@ -525,6 +525,30 @@ pub fn knurl(body: &Body, face: usize, request: crate::KnurlRequest) -> Result<c
     }
 }
 
+/// Measure a modeled planar Knurl without cutting stock.
+pub fn assess_planar_knurl(
+    body: &Body, face: usize, frame: Plane, plan: cad_geom::knurl::planar::Plan, size: Option<Vec2>, pattern: cad_geom::knurl::Pattern, depth: f64,
+) -> Result<u32> {
+    match which(OpKind::Knurl) {
+        Which::Solidcore => solidcraft_kernel_solidcore::knurl::assess_planar(body, face, frame, plan, size, pattern, depth),
+    }
+}
+
+/// Cut a knurl on a certified planar stock cap, with checked unary ancestry.
+pub fn planar_knurl(
+    body: &Body, face: usize, frame: Plane, plan: cad_geom::knurl::planar::Plan, size: Option<Vec2>, pattern: cad_geom::knurl::Pattern, depth: f64,
+) -> Result<crate::KnurlResult> {
+    crate::result_versions::mark(OpKind::Boolean);
+    crate::result_versions::mark(OpKind::Extrude);
+    match which(OpKind::Knurl) {
+        Which::Solidcore => crate::held_kernel::reran(OpKind::Knurl.name(), || {
+            solidcraft_kernel_solidcore::guard("planar knurl", || {
+                solidcraft_kernel_solidcore::knurl::cut_planar(body, face, frame, plan, size, pattern, depth)
+            })
+        }),
+    }
+}
+
 /// A chamfer with different setbacks on the two faces of each edge: `d1` along the first face
 /// (the one facing up most, the other with `flip`), the second side by distance or angle.
 ///

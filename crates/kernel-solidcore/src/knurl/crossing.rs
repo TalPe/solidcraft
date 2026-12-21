@@ -147,15 +147,15 @@ pub(super) fn build(body: &Body, face: usize, ask: KnurlRequest, pattern: Patter
     })
 }
 
-fn genealogy(body: &Body) -> Result<History> {
+pub(super) fn genealogy(body: &Body) -> Result<History> {
     body.history().cloned().ok_or_else(|| invalid("the kernel did not provide exact crossing ancestry"))
 }
 
-fn crossed(a: &Body, b: &Body, op: BoolOp) -> Result<Body> {
+pub(super) fn crossed(a: &Body, b: &Body, op: BoolOp) -> Result<Body> {
     crate::boolean(a, b, op)?.ok_or_else(|| invalid("the crossing regions did not yield a solid"))
 }
 
-fn remove(input: &Body, cut: &Body, prior: Option<&History>, original: &Body) -> Result<Body> {
+pub(super) fn remove(input: &Body, cut: &Body, prior: Option<&History>, original: &Body) -> Result<Body> {
     let output = crossed(input, cut, BoolOp::Cut)?;
     let identity;
     let stock = if let Some(history) = prior {
@@ -220,7 +220,11 @@ fn tool(plan: Plan, family: Family, clearance: f64, base: usize, pose: [[f64; 4]
             tools.push(tag_tool(made.pop().ok_or_else(|| invalid("empty ring cutter"))?, base + index * 16, pose)?);
         }
     }
-    let compound = crate::join_apart(&tools)?.ok_or_else(|| invalid("a groove family is empty or its tools overlap"))?;
+    join_family(&tools)
+}
+
+pub(super) fn join_family(tools: &[Body]) -> Result<Body> {
+    let compound = crate::join_apart(tools)?.ok_or_else(|| invalid("a groove family is empty or its tools overlap"))?;
     let tool_history = tools.iter().map(|body| body.history().ok_or_else(|| invalid("missing tool role"))).collect::<Result<Vec<_>>>()?;
     let mut history = genealogy(&compound)?;
     history.substitute_all(&tool_history).map_err(|_| invalid("could not compose the groove family ancestry"))?;
@@ -228,7 +232,10 @@ fn tool(plan: Plan, family: Family, clearance: f64, base: usize, pose: [[f64; 4]
 }
 
 fn tag_tool(tool: Body, base: usize, pose: [[f64; 4]; 4]) -> Result<Body> {
-    let tool = crate::transform_matrix(&tool, pose)?;
+    tag_generated_tool(crate::transform_matrix(&tool, pose)?, base)
+}
+
+pub(super) fn tag_generated_tool(tool: Body, base: usize) -> Result<Body> {
     if tool.face_count() > 16 {
         return Err(invalid("the crossing tool has unexpected split faces"));
     }
