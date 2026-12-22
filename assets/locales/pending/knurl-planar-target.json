@@ -18,13 +18,7 @@
     "knurl.validation.planar_density": "{requested} grooves requested in a planar family. The limit is {limit}. Increase the pitch.",
     "knurl.validation.planar_full_face": "Use Full face or enter a positive width and length. Set the position with Origin X and Origin Y.",
     "knurl.validation.planar_inset_nonnegative": "Boundary offset {requested} must be nonnegative.",
-    "knurl.validation.planar_reference": "Select a straight reference edge on the target face.",
-    "knurl.validation.surface_conical": "The selected face is conical. Select a planar face or an external cylindrical face.",
-    "knurl.validation.surface_freeform": "The selected face is freeform. Select a planar face or an external cylindrical face.",
-    "knurl.validation.surface_internal": "The selected face is an internal cylinder. Select the outer cylinder or a planar face.",
-    "knurl.validation.surface_spherical": "The selected face is spherical. Select a planar face or an external cylindrical face.",
-    "knurl.validation.surface_toroidal": "The selected face is toroidal. Select a planar face or an external cylindrical face.",
-    "knurl.validation.surface_unsupported": "The selected surface type is unsupported. Select a planar face or an external cylindrical face."
+    "knurl.validation.planar_reference": "Select a straight reference edge on the target face."
   },
   "he": {
     "knurl.ui.diagonal_angle": "זווית אלכסונית",
@@ -45,12 +39,6 @@
     "knurl.validation.planar_density": "התבקשו {requested} חריצים במשפחה מישורית. המגבלה היא {limit}. יש להגדיל את הפסיעה.",
     "knurl.validation.planar_full_face": "יש לבחור בכל הפאה או להזין רוחב ואורך חיוביים. יש למקם את הדוגמה באמצעות ראשית X וראשית Y.",
     "knurl.validation.planar_inset_nonnegative": "היסט הגבול {requested} חייב להיות אי-שלילי.",
-    "knurl.validation.planar_reference": "יש לבחור קצה ייחוס ישר בפאת היעד.",
-    "knurl.validation.surface_conical": "הפאה שנבחרה חרוטית. יש לבחור פאה מישורית או פאה גלילית חיצונית.",
-    "knurl.validation.surface_freeform": "הפאה שנבחרה היא משטח חופשי. יש לבחור פאה מישורית או פאה גלילית חיצונית.",
-    "knurl.validation.surface_internal": "הפאה שנבחרה היא גליל פנימי. יש לבחור בגליל החיצוני או בפאה מישורית.",
-    "knurl.validation.surface_spherical": "הפאה שנבחרה כדורית. יש לבחור פאה מישורית או פאה גלילית חיצונית.",
-    "knurl.validation.surface_toroidal": "הפאה שנבחרה טבעתית. יש לבחור פאה מישורית או פאה גלילית חיצונית.",
-    "knurl.validation.surface_unsupported": "סוג המשטח שנבחר אינו נתמך. יש לבחור פאה מישורית או פאה גלילית חיצונית."
+    "knurl.validation.planar_reference": "יש לבחור קצה ייחוס ישר בפאת היעד."
   }
 }

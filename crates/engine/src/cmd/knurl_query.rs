@@ -54,12 +54,16 @@ pub(super) fn knurl_cylinder(stock: &Body, face: usize) -> Result<CylinderFace> 
             FaceSurfaceKind::Spline => "knurl.validation.surface_freeform",
             _ => "knurl.validation.surface_unsupported",
         };
-        validation_error(key)
+        surface_error(key)
     })?;
     if cylinder.internal {
-        return Err(validation_error("knurl.validation.surface_internal"));
+        return Err(surface_error("knurl.validation.surface_internal"));
     }
     Ok(cylinder)
+}
+
+fn surface_error(key: &str) -> EngineError {
+    bad(CMD, solidcraft_ui_text::format_with_shared_english(key, &[]))
 }
 
 /// Inspect the canonical B-rep face addressed by the viewport pick.

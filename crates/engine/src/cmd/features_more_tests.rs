@@ -10281,7 +10281,9 @@ fn planar_knurl_rejects_curved_faces_and_thin_stock_without_creating_features() 
                 "body": body, "face": face, "representation": representation,
                 "pitch": 1.0, "depth": 0.3, "full_length": true,
             })).unwrap_err();
-            assert!(error.to_string().to_lowercase().contains(kind), "{error}");
+            let message = error.to_string();
+            assert!(message.to_lowercase().contains(kind), "{error}");
+            assert!(message.contains("Select a planar face or an external cylindrical face."), "{error}");
             assert_eq!(session.doc.features.len(), before);
         }
     }
