@@ -104,7 +104,9 @@ pub fn pocket(
         })
         .map_err(|e| e.to_string())?;
         delta = section.angular_mouth(plan.families()[0].ok_or("groove family")?.mouth_half_width());
-        let built = diagonal(plan, height, stock.tolerance(), 1e-6, &mut cancelled)?;
+        // A small backing error in one flank accumulates across thousands
+        // of rotated pockets. Keep the template fit at 0.1 nm.
+        let built = diagonal(plan, height, stock.tolerance(), 1e-7, &mut cancelled)?;
         let canonical = built.record.canonical()?;
         let raw = kernel::Body::from_record(canonical.brep)?;
         let rotation = section.rotation(theta0, hand);
