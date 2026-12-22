@@ -6,14 +6,30 @@ use crate::{Body, brep_record};
 
 pub use solidcraft_kernel_api::validation::{SmlibCheck, Validity};
 
+fn record_validity(record: &solidcore_record::brep::Brep) -> Result<(), String> {
+    let _span = solidcraft_profile::span("kernel", "validity.record");
+    solidcore_ops::record_check::validate_built(record).map_err(|error| format!("structure: {error}"))?;
+    solidcore_ops::record_check::agreement(record).map_err(|error| format!("geometry: {error}"))
+}
+
 /// Runs every validity check this build has on `body`.
 pub fn validity(body: &Body) -> Validity {
-    let record = brep_record(body).map_err(|e| e.to_string());
-    let checked = record.as_ref().map_err(Clone::clone).and_then(|r| {
-        solidcore_ops::record_check::validate_built(r).map_err(|e| format!("structure: {e}"))?;
-        solidcore_ops::record_check::agreement(r).map_err(|e| format!("geometry: {e}"))
-    });
+    let checked = brep_record(body).map_err(|error| error.to_string()).and_then(|record| record_validity(&record));
     Validity { record: checked, smlib: smlib_validity(body) }
+}
+
+/// Run both full checks while evaluating Knurl. The exact native record's
+/// existing SMLib verdict may be reused. A new check owns its copy and observes
+/// cancellation, and only a completed verdict is recorded.
+pub(crate) fn knurl_validity(body: &Body) -> crate::Result<Validity> {
+    let brep = crate::shared_brep_record(body)?;
+    let record = record_validity(&brep);
+    let _span = solidcraft_profile::span("kernel", "validity.native");
+    let smlib = match crate::validation::check_imported("Knurl", body)? {
+        crate::validation::DecodedCheck::Valid => SmlibCheck::Valid,
+        crate::validation::DecodedCheck::Refused(reason) => SmlibCheck::Invalid(reason),
+    };
+    Ok(Validity { record, smlib: Some(smlib) })
 }
 
 /// The largest distance the shared check measures between points of `body`'s record that should

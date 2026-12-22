@@ -445,8 +445,8 @@ fn check_cancelled() -> Result<()> {
 // The admission check needs the B-rep's enclosed volume at the existing
 // measurement accuracy. Integrating area, centroid and inertia is unnecessary.
 fn checked_knurl_volume(body: &Body) -> Result<f64> {
-    crate::smlib_body(body)?
-        .volume(solidcraft_smlib::MEASURE_ACCURACY)
+    body.smlib()?
+        .manifold_volume(solidcraft_smlib::MEASURE_ACCURACY)
         .map_err(|error| crate::smlib_error("Knurl volume", error))
 }
 

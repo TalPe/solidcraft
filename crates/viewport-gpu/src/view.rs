@@ -466,6 +466,8 @@ pub struct DrawStats {
     /// The GPU time of the view's passes in a recent frame, while `time_passes` and where the
     /// device has timestamp queries.
     pub gpu: Option<PassTimes>,
+    /// Geometry and CPU submission time of the model scene's last upload.
+    pub model_upload: UploadStats,
 }
 
 /// What the last scene change uploaded to the GPU, in bytes: what an edit costs beyond the CPU
@@ -483,6 +485,9 @@ pub struct UploadStats {
     pub planned: u64,
     /// Vertices of planned bodies evaluated again on the GPU (chunks whose plans changed).
     pub evaluated: u64,
+    /// CPU time sending the changed scene's buffers and encoding its work.
+    /// GPU timestamps for render passes are reported independently.
+    pub cpu_us: Option<u64>,
 }
 
 /// The renderer's last [`DrawStats`], shared with the UI that shows them.
@@ -3009,7 +3014,13 @@ impl Batches {
         let _ = take_upload_failure();
         let mut next = self.clone();
         let mut taken = donor.as_deref().cloned();
+        #[cfg(not(target_arch = "wasm32"))]
+        let upload_started = std::time::Instant::now();
         next.upload_scene(device, queue, uniform, bgl, key, &sc, tess, oit_available, taken.as_mut(), model);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            next.uploads.cpu_us = u64::try_from(upload_started.elapsed().as_micros()).ok();
+        }
         match take_upload_failure() {
             None => {
                 next.failed_upload = None;
@@ -6132,7 +6143,7 @@ impl Renderer {
     fn publish(&self, drawn: DrawStats) {
         if let Ok(mut s) = self.stats.lock() {
             let gpu = if s.time_passes { self.timer.as_ref().and_then(|t| t.last) } else { None };
-            *s = DrawStats { lowered: self.lowered, time_passes: s.time_passes, gpu, ..drawn };
+            *s = DrawStats { lowered: self.lowered, time_passes: s.time_passes, gpu, model_upload: self.uploads(), ..drawn };
         }
     }
 

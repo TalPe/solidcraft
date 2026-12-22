@@ -46,7 +46,7 @@ pub(super) fn build(body: &Body, face: usize, ask: KnurlRequest, left: bool, ang
     let [Some(family), None] = plan.families() else { return Err(invalid("missing diagonal groove family")) };
     let count = family.count();
     drop(planning);
-    let input_validity = crate::validity(body);
+    let input_validity = crate::validity::knurl_validity(body)?;
     if !input_validity.ok() || !matches!(input_validity.smlib, Some(crate::SmlibCheck::Valid)) {
         return Err(invalid("the input body failed full geometry validation"));
     }
@@ -123,7 +123,7 @@ pub(super) fn build(body: &Body, face: usize, ask: KnurlRequest, left: bool, ang
     drop(naming);
     check_cancelled()?;
     let validation = solidcraft_profile::span("kernel", "knurl.validate");
-    let validity = crate::validity(&placed);
+    let validity = crate::validity::knurl_validity(&placed)?;
     if !validity.ok() || !matches!(validity.smlib, Some(crate::SmlibCheck::Valid)) || placed.lumps()?.len() != 1 {
         return Err(invalid(format!("diagonal construction did not produce one closed solid ({validity:?})")));
     }

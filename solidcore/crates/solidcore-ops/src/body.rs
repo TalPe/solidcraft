@@ -13,7 +13,7 @@ use solidcore::geom::attribute::{AttributeStore, ObjectKey};
 use solidcore::geom::certified::Verdict;
 use solidcore::geom::extent2d::Extent2d;
 use solidcore::geom::object::ObjectRef;
-use solidcore::mass::integrator::properties::{brep_volume, no_unsure_region, PropertyAttributes};
+use solidcore::mass::integrator::properties::{brep_manifold_volume, brep_volume, no_unsure_region, PropertyAttributes};
 use solidcore::nurbs::b_spline_surface_n_lib::p2::OrientType;
 use solidcore::primitive::api_primitives as primitives;
 use solidcore::query::api_queries::brep_is_closed_touching_solids;
@@ -923,6 +923,15 @@ impl Body {
     /// Those of [`with_body`].
     pub fn tolerance(&self) -> Result<f64> {
         read_body("tolerance", self, |_, b| Ok(b.tolerance()))
+    }
+
+    /// Measure enclosed volume at the requested accuracy using only the
+    /// volume integral where the body's manifold and numerical checks allow.
+    ///
+    /// # Errors
+    /// The errors of [`Self::volume`], including cancellation from the caller.
+    pub fn manifold_volume(&self, relative_accuracy: f64) -> Result<f64> {
+        measure_body("brep_manifold_volume", self, |k, b| brep_manifold_volume(k, b, relative_accuracy))
     }
 
     /// The enclosed volume (`SmApiBrepComputeVolume`) at `relative_accuracy`, as the kernel's

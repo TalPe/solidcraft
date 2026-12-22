@@ -7,7 +7,7 @@ use super::*;
 
 pub(super) fn build(body: &Body, band: &Band, stock: &SimpleStock, plan: Plan, pattern: Pattern, angle: f64, tolerance: f64) -> Result<Knurled> {
     let [Some(axial), Some(rings)] = plan.families() else { return Err(invalid("missing Cross groove families")) };
-    let input = crate::validity(body);
+    let input = crate::validity::knurl_validity(body)?;
     if !input.ok() || !matches!(input.smlib, Some(crate::SmlibCheck::Valid)) {
         return Err(invalid("input failed full geometry validation"));
     }
@@ -106,7 +106,7 @@ pub(super) fn build(body: &Body, band: &Band, stock: &SimpleStock, plan: Plan, p
     check_cancelled()?;
 
     let validation = solidcraft_profile::span("kernel", "knurl.validate");
-    let validity = crate::validity(&placed);
+    let validity = crate::validity::knurl_validity(&placed)?;
     if !validity.ok() || !matches!(validity.smlib, Some(crate::SmlibCheck::Valid)) || placed.lumps()?.len() != 1 {
         return Err(invalid(format!("Cross construction did not produce one closed solid ({validity:?})")));
     }

@@ -1427,6 +1427,7 @@ impl ComputedCommands {
     /// Prepare both the reference picking mesh and the GPU plan/highlight mesh at the
     /// selected quality. Warming only the reference mesh leaves cold planning on the UI.
     pub fn warm_display(&self, quality: solidcraft_doc::display_quality::DisplayQuality, keep_going: impl Fn() -> bool + Sync) -> Result<()> {
+        let _span = solidcraft_profile::span("doc", "warm_display");
         self.computed.world_state()?.warm_display_at(quality, keep_going);
         Ok(())
     }
@@ -7104,6 +7105,7 @@ impl Session {
     /// Adopt evaluated commands only if their document and authoring context are still current.
     /// No model evaluation occurs here. Rejected or cancelled work never enters the journal.
     pub fn accept_commands(&mut self, mut prepared: ComputedCommands) -> Result<Vec<(String, Value)>> {
+        let _span = solidcraft_profile::span("doc", "accept_commands");
         self.checked_sketch_owner(prepared.computed.active_sketch, prepared.computed.sketching_view)?;
         self.checked_sheet_sketch_owner(&self.view_context, prepared.computed.active_sheet_sketch.as_deref(), &prepared.computed.doc)?;
         // A plugin is evaluated only once on its worker. Recheck its precondition while

@@ -92,7 +92,7 @@ pub(super) fn build(body: &Body, face: usize, ask: KnurlRequest, pattern: Patter
         return Err(invalid("the band needs at least one intersection of the groove families"));
     }
     drop(planning);
-    let input = crate::validity(body);
+    let input = crate::validity::knurl_validity(body)?;
     if !input.ok() || !matches!(input.smlib, Some(crate::SmlibCheck::Valid)) {
         return Err(invalid("input failed full geometry validation"));
     }
@@ -128,7 +128,7 @@ pub(super) fn build(body: &Body, face: usize, ask: KnurlRequest, pattern: Patter
     };
     check_cancelled()?;
     let validation = solidcraft_profile::span("kernel", "knurl.validate");
-    let check = crate::validity(&result);
+    let check = crate::validity::knurl_validity(&result)?;
     if !check.ok() || !matches!(check.smlib, Some(crate::SmlibCheck::Valid)) || result.lumps()?.len() != 1 {
         return Err(invalid(format!("crossing geometry failed full validation ({check:?})")));
     }

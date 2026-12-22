@@ -187,7 +187,7 @@ pub fn assess_planar(body: &Body, face: usize, frame: Plane, plan: Plan, size: O
 /// Produce one checked solid, with ancestry over the original stock.
 pub fn cut_planar(body: &Body, face: usize, frame: Plane, plan: Plan, size: Option<Vec2>, inset: f64, pattern: Pattern, depth: f64) -> Result<KnurlResult<Body>> {
     let prepared = prepare(body, face, frame, plan, size, inset, pattern, depth)?;
-    let input = crate::validity(body);
+    let input = crate::validity::knurl_validity(body)?;
     if !input.ok() || !matches!(input.smlib, Some(crate::SmlibCheck::Valid)) {
         return Err(invalid("The planar stock failed full geometry validation."));
     }
@@ -241,7 +241,7 @@ pub fn cut_planar(body: &Body, face: usize, frame: Plane, plan: Plan, size: Opti
         _ => return Err(invalid("Invalid planar groove family count.")),
     };
     check_cancelled()?;
-    let validity = crate::validity(&result);
+    let validity = crate::validity::knurl_validity(&result)?;
     if !validity.ok() || !matches!(validity.smlib, Some(crate::SmlibCheck::Valid)) || result.lumps()?.len() != 1 {
         return Err(invalid(format!("Planar knurl did not produce one valid closed solid ({validity:?}).")));
     }

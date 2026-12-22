@@ -701,7 +701,7 @@ pub fn build(request: DirectRequest, frame: Plane, mut cancelled: impl FnMut() -
     }
     drop(assembly);
     let validation = solidcraft_profile::span("kernel", "knurl.validate");
-    let checked = kernel::validity(&body);
+    let checked = kernel::validity::knurl_validity(&body)?;
     if !checked.ok() || !matches!(checked.smlib, Some(kernel::SmlibCheck::Valid)) || body.lumps()?.len() != 1 {
         return Err("direct Recessed Diamond failed full kernel validation".into());
     }

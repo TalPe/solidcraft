@@ -186,7 +186,7 @@ pub(super) fn cut(
     let history = apply_history(body, &placed, &canonical.faces, &built.roles, pattern, face, stock, frame, tolerance)?;
     drop(recording);
     let validation = solidcraft_profile::span("kernel", "knurl.validate");
-    let checked = crate::validity(&placed);
+    let checked = crate::validity::knurl_validity(&placed)?;
     if !checked.ok() || !matches!(checked.smlib, Some(crate::SmlibCheck::Valid)) || placed.lumps()?.len() != 1 {
         return Err(invalid(format!("direct planar knurl did not produce one valid closed solid ({checked:?})")));
     }

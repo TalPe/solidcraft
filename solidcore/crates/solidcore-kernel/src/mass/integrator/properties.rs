@@ -93,7 +93,7 @@ use crate::topology::brep::p3::brep_copy;
 use crate::topology::brep::p5::transform;
 use crate::topology::face::p2::{
     surface_knots_inside, trim_curve_breaks, OdeIsoCurveLength, PrecisePropertyLayout, PPF_ALL,
-    PPF_AREA, PPF_AREA_FIRST_MOMENTS,
+    PPF_AREA, PPF_AREA_FIRST_MOMENTS, PPF_VOLUME,
 };
 use crate::topology::loopuse::QueryTopology;
 use crate::topology::{
@@ -2929,6 +2929,7 @@ fn face_summands(
     accuracy: f64,
     origin: Point3,
     estimated: f64,
+    flags: u64,
 ) -> Result<Vec<Summand>> {
     let (separating, uses) = face_uses(b, f, mass, behavior)?;
     let mut summands = Vec::new();
@@ -2945,7 +2946,7 @@ fn face_summands(
             origin,
             estimated,
             if separating { 0.0 } else { mass.y },
-            PPF_ALL,
+            flags,
             true,
         )?;
         if !separating {
@@ -3056,6 +3057,7 @@ fn summands_beside(
     accuracy: f64,
     origin: Point3,
     estimated: f64,
+    flags: u64,
 ) -> Option<Vec<Vec<Summand>>> {
     if faces.len() < FACES_BESIDE
         || crate::beside::declines(k)
@@ -3092,6 +3094,7 @@ fn summands_beside(
             accuracy,
             origin,
             estimated,
+            flags,
         )
         .ok()
     })?;
@@ -3333,6 +3336,7 @@ fn properties_in_box(
         behavior,
         attributes,
         bbox,
+        PPF_ALL,
         first.as_mut(),
     )?;
     let turn = if spread > CANCELLING * total.volume.abs() && turnable(b, attributes)? {
@@ -3397,6 +3401,7 @@ fn turned_pass(
         behavior,
         attributes,
         bbox,
+        PPF_ALL,
         recorded.as_mut(),
     )?;
     if let (Some(terms), Some(recorded)) = (terms, recorded) {
@@ -3416,6 +3421,7 @@ fn properties_pass(
     behavior: MassPropertyBehavior,
     attributes: &PropertyAttributes<'_>,
     bbox: &Extent3d,
+    flags: u64,
     mut terms: Option<&mut Vec<PreciseProperties>>,
 ) -> Result<(PreciseProperties, f64)> {
     let mut spread = 0.0;
@@ -3427,7 +3433,7 @@ fn properties_pass(
     // every face's summands worked out beside each other where that is the same work
     // (`summands_beside`), else one face after another here, as they are added
     let mut beside = summands_beside(
-        k, &mut *b, &faces, attributes, behavior, accuracy, origin, estimated,
+        k, &mut *b, &faces, attributes, behavior, accuracy, origin, estimated, flags,
     )
     .map(Vec::into_iter);
     for f in faces {
@@ -3442,7 +3448,7 @@ fn properties_pass(
             if mass.x < EFF_ZERO {
                 mass.x = 1.0;
             }
-            face_summands(k, b, f, mass, behavior, accuracy, origin, estimated)?
+            face_summands(k, b, f, mass, behavior, accuracy, origin, estimated, flags)?
         };
         for summand in &summands {
             let mut alone = PreciseProperties::default();
@@ -3791,6 +3797,31 @@ pub fn brep_volume(
         attributes,
     )?
     .volume)
+}
+
+/// Integrate a verified manifold solid's enclosed volume without requesting
+/// area or inertia. The face integrals target volume at the supplied accuracy
+/// and include their usual trim closure terms. If volume contributions nearly
+/// cancel, the full integrator selects its orientation using the moments.
+///
+/// # Errors
+/// As [`brep_volume`].
+pub fn brep_manifold_volume(k: &Kernel, b: &mut Brep, accuracy: f64) -> Result<f64> {
+    valid_api_number(accuracy)?;
+    no_unsure_region(b)?;
+    let attributes = PropertyAttributes { store: &AttributeStore::default(), key_of: &|_| ObjectKey(0) };
+    let bbox = qbrep::calculate_bounding_box(k, &mut *b, BoundingBoxOptions::default())?;
+    let origin = bbox.mid();
+    let behavior = MassPropertyBehavior::default();
+    if manifold_solid(b)? {
+        let (total, spread) = properties_pass(
+            k, &mut QueryTopology::Mutable((&mut *b).into()), accuracy, origin, behavior, &attributes, &bbox, PPF_VOLUME, None,
+        )?;
+        if total.volume.is_finite() && spread <= CANCELLING * total.volume.abs() {
+            return Ok(total.volume);
+        }
+    }
+    Ok(brep_properties_in_box(k, b, accuracy, origin, behavior, &attributes, &bbox)?.volume)
 }
 
 /// [`brep_volume`] without per-entity mass attributes. Attributes on `b` are
@@ -4876,6 +4907,22 @@ mod tests {
             "the trims are made on the box itself"
         );
     }
+    #[test]
+    fn manifold_volume_matches_full_integration_on_box_and_cylinder() {
+        let mut k = Kernel::default();
+        let origin = Point3::new(41.0, -28.0, 60.0);
+        let stock = [
+            (crate::primitive::api_primitives::create_box(&mut k, origin, 3.0, 4.0, 5.0).unwrap(), 60.0),
+            (crate::primitive::api_primitives::create_cylinder(&mut k, origin, 30.0, 28.0).unwrap(),
+                25_200.0 * std::f64::consts::PI),
+        ];
+        for (mut body, expected) in stock {
+            let full = brep_volume_default(&k, &mut body, 1e-8).unwrap();
+            let only = brep_manifold_volume(&k, &mut body, 1e-8).unwrap();
+            assert!((only - expected).abs() < 1e-8 && (only - full).abs() < 1e-8, "{only} {full} {expected}");
+        }
+    }
+
     /// A body whose topology links the caller left out (the B-rep's links are public) is
     /// the caller's: a named invalid-input cause with `SM_ERR_NULL_POINTER`, not a defect.
     #[test]

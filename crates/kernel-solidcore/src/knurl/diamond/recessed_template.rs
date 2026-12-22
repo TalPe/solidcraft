@@ -218,7 +218,7 @@ pub fn pocket(
         })
         .collect();
     let pocket = kernel::Body::from_record(canonical.brep)?;
-    let validity = kernel::validity(&pocket);
+    let validity = kernel::validity::knurl_validity(&pocket)?;
     if !validity.ok() || !matches!(validity.smlib, Some(kernel::SmlibCheck::Valid)) || pocket.lumps()?.len() != 1 {
         return Err(format!("native pocket failed {validity:?}").into());
     }
@@ -235,7 +235,7 @@ pub fn clip_pocket(template: &Pocket, center: f64, rise: f64, half_station: f64,
     use kernel::history::FaceOrigin;
     let (part, _) = kernel::half_space(&template.body, &cut, true)?;
     let part = part.ok_or("the Diamond termination clipped an empty body")?;
-    let checked = kernel::validity(&part);
+    let checked = kernel::validity::knurl_validity(&part)?;
     if !checked.ok() || !matches!(checked.smlib, Some(kernel::SmlibCheck::Valid)) || part.lumps()?.len() != 1 {
         return Err(format!("local Diamond end trim failed {checked:?}").into());
     }

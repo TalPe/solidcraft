@@ -45,7 +45,7 @@ pub(super) fn cut(
     }) else {
         return Err(invalid("Diamond knurling requires two complete, uniquely identified stock rims"));
     };
-    let input_check = crate::validity(original);
+    let input_check = crate::validity::knurl_validity(original)?;
     if !input_check.ok() || !matches!(input_check.smlib, Some(crate::SmlibCheck::Valid)) {
         return Err(invalid("the Diamond input failed full geometry validation"));
     }

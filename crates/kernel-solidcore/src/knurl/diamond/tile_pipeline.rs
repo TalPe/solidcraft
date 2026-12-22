@@ -343,7 +343,7 @@ pub fn candidate(request: Geometry, frame: Plane, mut cancelled: impl FnMut() ->
     } else {
         boolean(&boolean(&tile, &a, BoolOp::Cut)?, &b, BoolOp::Cut)?
     };
-    let tile_check = kernel::validity(&whole);
+    let tile_check = kernel::validity::knurl_validity(&whole)?;
     if !tile_check.ok() || !matches!(tile_check.smlib, Some(kernel::SmlibCheck::Valid)) || whole.lumps()?.len() != 1 {
         return Err("a Diamond seed failed mandatory validation".into());
     }
@@ -414,7 +414,7 @@ pub fn candidate(request: Geometry, frame: Plane, mut cancelled: impl FnMut() ->
     let body = kernel::transform_matrix(&joined, placement)?;
     drop(assembly);
     let validation = solidcraft_profile::span("kernel", "knurl.validate");
-    let check = kernel::validity(&body);
+    let check = kernel::validity::knurl_validity(&body)?;
     if !check.ok() || !matches!(check.smlib, Some(kernel::SmlibCheck::Valid)) || body.lumps()?.len() != 1 {
         return Err("the assembled Diamond body failed mandatory validation".into());
     }
