@@ -8,37 +8,56 @@ pub mod trim;
 
 use super::{Pattern, Plan};
 
+/// Reason a Recessed Diamond band cannot be assembled with the available end templates.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Refusal {
+    /// The plan does not have two families with equal and opposite slopes.
     MissingFamily,
+    /// The axial repeat or end station is degenerate or out of range.
     Bounds,
+    /// The fitted groove count exceeds the certified family limit.
     Count {
+        /// Fitted starts per family.
         actual: u32,
+        /// Highest certified number of starts per family.
         permitted: u32,
     },
+    /// The cap lies too close to a pocket tip or clips more than one row.
     RowsAtEnd {
+        /// Last row center minus the band end station, in mm.
         requested_end_offset: f64,
+        /// Axial distance from a pocket center to its tip, in mm.
         pocket_half_height: f64,
     },
+    /// The complete and cut pocket rows exceed the certified work envelope.
     Tiles {
+        /// Number of candidate sectors across the repeated rows.
         actual: u64,
+        /// Highest certified number of repeated cells.
         permitted: u64,
     },
 }
 
+/// Staggered pocket rows and their axial end conditions.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EndRows {
+    /// Starts in either family and pockets in each row.
     pub count: u32,
+    /// Angular spacing between neighboring pockets in one row, in radians.
     pub angular_period: f64,
+    /// Axial spacing between consecutive staggered rows, in mm.
     pub axial_step: f64,
+    /// Row index nearest the upper band limit, with the leading row at zero.
     pub last: u32,
     /// Offset of the cap within the single row that it clips, if any.
     pub cap_rise: Option<f64>,
     /// Last pocket row assembled from an entirely unclipped pocket.
     pub last_interior: u32,
+    /// Axial distance from a pocket center to its tip, in mm.
     pub pocket_half_height: f64,
 }
 
+/// Fit and classify the Recessed pocket rows and the upper end trim.
 pub fn rows(
     plan: Plan,
     tolerance: f64,
@@ -251,12 +270,34 @@ pub const COLLAR_OVERLAP: f64 = 0.5;
 /// Reason the shared editor and kernel periodic admission did not qualify.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Admission {
+    /// The layout can enter the periodic constructor.
     Ready,
-    Collars { requested: f64, minimum: f64 },
+    /// A nonzero Raised collar is too short for the exact overlap join.
+    Collars {
+        /// Shortest requested positive collar, in mm.
+        requested: f64,
+        /// The collar must be longer than this value, in mm.
+        minimum: f64,
+    },
+    /// The Recessed layout lacks a certified exact stock bounds shortcut.
     TiltedEnd,
+    /// The Recessed end row could not be resolved.
     RecessedEnd,
-    RecessedClipping { offset: f64, half_height: f64 },
-    RecessedBudget { requested: u64, limit: u64 },
+    /// An end crosses a row in an unsupported clipping phase.
+    RecessedClipping {
+        /// Signed position of the clip relative to the row, in mm.
+        offset: f64,
+        /// Axial distance from the row center to the pocket tip, in mm.
+        half_height: f64,
+    },
+    /// The Recessed layout exceeds the cell budget.
+    RecessedBudget {
+        /// Candidate repeated cells.
+        requested: u64,
+        /// Certified repeated-cell limit.
+        limit: u64,
+    },
+    /// The Raised layout lacks a usable periodic row or separate end clip.
     RepeatedRows,
 }
 

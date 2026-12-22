@@ -1,30 +1,42 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Periodic row layout for the exact cylindrical Diamond tile builder.
 
+/// One axial seed, repeated rows, and optional independent end cuts.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Layout {
     /// Local wedge stock spans this half-open interval before clipping.
     pub seed: [f64; 2],
     /// Optional end rows and their translation into the band.
     pub leading: Option<Clip>,
+    /// The upper cut of the final axial repeat.
     pub trailing: Option<Clip>,
     /// Whole seed rows, inclusive range of their first and last translations.
     pub whole: WholeRows,
+    /// Number of times the wedge is rotated about the cylinder.
     pub sectors: u32,
+    /// Angle between adjacent sectors, in radians.
     pub angular_step: f64,
 }
 
+/// A seed clipped in its own coordinates and then placed axially.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Clip {
+    /// Seed-space axial cut plane, in mm.
     pub plane: f64,
+    /// Axial translation from the seed into the finished band, in mm.
     pub shift: f64,
+    /// Whether to keep the part above the cut station.
     pub keep_upper: bool,
 }
 
+/// Complete seed rows between the clipped ends.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WholeRows {
+    /// Number of complete axial repeats.
     pub count: u32,
+    /// Translation of the first seed, in mm.
     pub first: f64,
+    /// Axial distance between repeated seeds, in mm.
     pub period: f64,
 }
 
@@ -35,6 +47,7 @@ impl WholeRows {
     }
 }
 
+/// Lay out closed seed rows and independent end cuts within the tile budget.
 pub fn layout(sectors: u32, radius: f64, slope: f64, height: f64, phase_rows: f64, tolerance: f64, max_tiles: u32) -> Option<Layout> {
     if sectors < 3
         || ![radius, slope, height, phase_rows, tolerance].into_iter().all(f64::is_finite)

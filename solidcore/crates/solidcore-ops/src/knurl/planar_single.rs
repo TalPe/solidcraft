@@ -27,16 +27,33 @@ pub const MAX_POCKETS: u64 = 5_000;
 /// Topology ownership before canonicalization.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FaceRole {
+    /// Original underside of the slab.
     Bottom,
+    /// Original sidewall indexed by its rectangle boundary segment.
     Wall(usize),
+    /// Remaining uncut land on the target cap.
     Land,
-    Flank { groove: i64, high: bool },
-    Pocket { indices: [i64; 2], flank: u32 },
+    /// One side of an axial V-profile strip.
+    Flank {
+        /// Signed groove index in the planar lattice.
+        groove: i64,
+        /// Whether this flank is on the positive normal side of the root.
+        high: bool,
+    },
+    /// One side of the contained intersection of two groove families.
+    Pocket {
+        /// Signed groove index in each family.
+        indices: [i64; 2],
+        /// Canonical side of the pocket aperture.
+        flank: u32,
+    },
 }
 
 /// Exact local B-rep with one role per face.
 pub struct Made {
+    /// The locally assembled open-index B-rep record.
     pub record: Brep,
+    /// Source role for each face in the record before canonicalization.
     pub roles: Vec<FaceRole>,
 }
 

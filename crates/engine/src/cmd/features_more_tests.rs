@@ -10271,6 +10271,20 @@ fn planar_knurl_rejects_curved_faces_and_thin_stock_without_creating_features() 
     let error = super::knurl_query::knurl_face(cone, wall).unwrap_err();
     assert!(error.to_string().to_lowercase().contains("conical"));
     let before = session.doc.features.len();
+    let curved_faces = [
+        ("Ball", solidcraft_doc::naming::face_names(ball)[0].clone(), "spherical"),
+        ("Cone", solidcraft_doc::naming::face_names(cone)[wall].clone(), "conical"),
+    ];
+    for (body, face, kind) in curved_faces {
+        for representation in ["modeled", "cosmetic"] {
+            let error = session.execute("solid.knurl", &json!({
+                "body": body, "face": face, "representation": representation,
+                "pitch": 1.0, "depth": 0.3, "full_length": true,
+            })).unwrap_err();
+            assert!(error.to_string().to_lowercase().contains(kind), "{error}");
+            assert_eq!(session.doc.features.len(), before);
+        }
+    }
     assert!(session.execute("solid.knurl", &json!({"body":"Plate","face":[5,5,0.2],"pitch":1.0,"depth":0.3,"full_length":true})).is_err());
     assert_eq!(session.doc.features.len(), before);
 }

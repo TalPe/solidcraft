@@ -87,11 +87,13 @@ fn knurl(s: &mut Session, p: &Value) -> Result<Value> {
     let owner = super::face::single_face_owner(&input, pick, str_(p, "body"), CMD)?;
     let _local = crate::frames::local_geometry();
     let face = FacePick(super::face::face_ref(s, pick, Some(&owner.name), CMD)?);
-    if full_length && start != 0.0
-        && !owner.body.face_at_point(face.0).map_err(|error| bad(CMD, error.to_string()))?
-            .is_some_and(|index| owner.body.planar_face(index).is_some())
-    {
-        return Err(bad(CMD, "Use a zero axial offset for a full-length cylindrical band."));
+    let index = owner.body.face_at_point(face.0).map_err(|error| bad(CMD, error.to_string()))?
+        .ok_or_else(|| bad(CMD, "The picked point is not on a target face."))?;
+    if owner.body.planar_face(index).is_none() {
+        super::knurl_query::knurl_cylinder(&owner.body, index)?;
+        if full_length && start != 0.0 {
+            return Err(bad(CMD, "Use a zero axial offset for a full-length cylindrical band."));
+        }
     }
     let body = BodyName(owner.definition_name().to_owned());
     let mut out = add_feature_local(s, p, FeatureKind::Knurl { body, face, pattern, representation, helix_angle, planar_rotation, planar_reference, planar_origin_x, planar_origin_y, planar_width, pitch, depth, angle, offset, length })?;

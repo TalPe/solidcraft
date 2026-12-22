@@ -44,6 +44,24 @@ fn diameter(radius: f64) -> f64 {
     Vec2::new(radius, 0.0).dist(Vec2::new(-radius, 0.0))
 }
 
+/// Identify a supported non-planar Knurl carrier for the editor and command.
+pub(super) fn knurl_cylinder(stock: &Body, face: usize) -> Result<CylinderFace> {
+    let cylinder = solidcraft_kernel::exact_cylinder_face(stock, face).ok_or_else(|| {
+        let key = match solidcraft_kernel::face_surface_kind(stock, face) {
+            FaceSurfaceKind::Analytic(FaceSurface::Cone { .. }) => "knurl.validation.surface_conical",
+            FaceSurfaceKind::Analytic(FaceSurface::Sphere { .. }) => "knurl.validation.surface_spherical",
+            FaceSurfaceKind::Analytic(FaceSurface::Torus { .. }) => "knurl.validation.surface_toroidal",
+            FaceSurfaceKind::Spline => "knurl.validation.surface_freeform",
+            _ => "knurl.validation.surface_unsupported",
+        };
+        validation_error(key)
+    })?;
+    if cylinder.internal {
+        return Err(validation_error("knurl.validation.surface_internal"));
+    }
+    Ok(cylinder)
+}
+
 /// Inspect the canonical B-rep face addressed by the viewport pick.
 pub fn knurl_face(body: &ModelBody, face: usize) -> Result<KnurlFace> {
     let stock = &body.body;
@@ -68,19 +86,7 @@ pub fn knurl_face(body: &ModelBody, face: usize) -> Result<KnurlFace> {
             index: face, cylinder: None, planar_edges: solidcraft_doc::naming::edge_names(body), direct_stock: false, bore_radius: None,
         });
     }
-    let cylinder = solidcraft_kernel::exact_cylinder_face(stock, face).ok_or_else(|| {
-        let key = match solidcraft_kernel::face_surface_kind(stock, face) {
-            FaceSurfaceKind::Analytic(FaceSurface::Cone { .. }) => "knurl.validation.surface_conical",
-            FaceSurfaceKind::Analytic(FaceSurface::Sphere { .. }) => "knurl.validation.surface_spherical",
-            FaceSurfaceKind::Analytic(FaceSurface::Torus { .. }) => "knurl.validation.surface_toroidal",
-            FaceSurfaceKind::Spline => "knurl.validation.surface_freeform",
-            _ => "knurl.validation.surface_unsupported",
-        };
-        validation_error(key)
-    })?;
-    if cylinder.internal {
-        return Err(validation_error("knurl.validation.surface_internal"));
-    }
+    let cylinder = knurl_cylinder(stock, face)?;
     solidcraft_kernel::cylinder_between_rims(stock, face).ok_or_else(|| validation_error("knurl.validation.circular_rims"))?;
     #[cfg(feature = "solidcore")]
     let (direct_stock, bore_radius) = {
