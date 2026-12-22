@@ -54,14 +54,26 @@ impl EndSupport {
         let depth = self.slab();
         for i in 0..3 {
             let radial = self.radius * x[i].det_hypot(y[i]);
-            if axis[i] == 0.0 {
-                if self.band[1] - self.band[0] < 2.0 * self.rows.axial_step {
-                    return None;
-                }
-                // A fixed support azimuth visits an uncut land over one full
-                // period. A Recessed pocket needs both families to remove stock.
-                low[i] = origin[i] - radial;
-                high[i] = origin[i] + radial;
+            let repeat = 2.0 * self.rows.axial_step;
+            let axial = axis[i];
+            let projection = |height, radial_sign| origin[i] + axial * height + radial_sign * radial;
+            let (low_end, high_end, toward_low, toward_high) = if axial < 0.0 {
+                (self.height, 0.0, self.height - repeat, repeat)
+            } else {
+                (0.0, self.height, repeat, self.height - repeat)
+            };
+            let stock_low = projection(low_end, -1.0);
+            let stock_high = projection(high_end, 1.0);
+            if self.band[1] - self.band[0] >= repeat
+                && stock_low == projection(toward_low, -1.0)
+                && stock_high == projection(toward_high, 1.0)
+            {
+                // A fixed support azimuth visits an uncut land over each full
+                // repeat, or remains on stock in a collar. If the rounded
+                // projection is constant across that interval, the retained
+                // land attains the stock support at floating-point precision.
+                low[i] = stock_low;
+                high[i] = stock_high;
                 continue;
             }
             let a = origin[i] + axis[i] * depth;
@@ -97,4 +109,34 @@ mod tests {
         assert_eq!(accepted[1].z, bounds[1].z);
         assert!(support.certify([bounds[0], Vec3::new(4., 5.9, 9.)]).is_none());
     }
+
+    #[test]
+    fn rounds_certified_land_support_for_native_cylinder_reconstructed_from_stock_frame() {
+        let frame = Plane::new(
+            Vec3::new(12., -3., 8.),
+            Vec3::new(0.4983158776974492, -0.8178681931579773, 0.287702806130087),
+            Vec3::new(0.7082946322220867, 0.575405612260174, 0.40893409657898877),
+        ).unwrap();
+        assert_ne!(frame.normal().y, 0.0);
+        let support = EndSupport {
+            frame, radius: 15., height: 28., band: [3., 28.], tolerance: 2e-5,
+            rows: EndRows {
+                count: 82, angular_period: std::f64::consts::TAU / 82., axial_step: 0.5,
+                last: 50, cap_rise: Some(-0.01), last_interior: 49, pocket_half_height: 0.3,
+            },
+        };
+        let measured = [Vec3::new(-14.99, -17.9, 0.5), Vec3::new(24.99, 11.9, 39.74)];
+        let [low, high] = support.certify(measured).unwrap();
+        assert!((low.y + 18.).abs() < 4e-15 && (high.y - 12.).abs() < 4e-15);
+        assert_eq!(low.x, measured[0].x);
+        assert_eq!(high.z, measured[1].z);
+
+        let measurable_tilt = Plane::from_normal(
+            frame.origin,
+            frame.normal() + Vec3::Y * 1e-6,
+        ).unwrap();
+        assert!((EndSupport { frame: measurable_tilt, ..support }).certify(measured).is_none());
+        assert!((EndSupport { band: [27.9, 28.], ..support }).certify(measured).is_none());
+    }
+
 }
