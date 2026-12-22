@@ -12,11 +12,11 @@ use super::check::whole;
 use super::features::FeatureResult;
 use super::types::{AngleExpr, FaceRef, FeatureCommon, LengthExpr, feature_common};
 
-/// Cut a knurl into one external cylindrical face as a parametric feature.
+/// Add an editable Modeled or Cosmetic knurl to an external cylindrical or planar face.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct KnurlParams {
-    /// A point in mm on the face, or the face name shown by `model.faces`.
+    /// A point in mm on the target face, or the face name shown by `model.faces`.
     pub face: FaceRef,
     /// The body the face is on, when the pick would otherwise be ambiguous.
     #[serde(default)]
@@ -25,18 +25,18 @@ pub struct KnurlParams {
     #[serde(default, deserialize_with = "deserialize_pattern")]
     #[schemars(schema_with = "pattern_schema")]
     pub pattern: KnurlPattern,
-    /// Whether to model the grooves or show cosmetic markings. Default: modeled.
+    /// Model the grooves or show cosmetic relief while preserving the stock. Default: modeled.
     #[serde(default)]
     #[schemars(schema_with = "representation_schema")]
     pub representation: KnurlRepresentation,
-    /// Requested circumferential pitch for Straight, or normal pitch for a helical or planar pattern.
+    /// Requested circumferential pitch for cylindrical Straight, or normal pitch for a helical or planar pattern.
     pub pitch: LengthExpr,
-    /// Radial depth below the original surface.
+    /// Depth below the original surface, measured radially on a cylinder or normally to a plane.
     pub depth: LengthExpr,
     /// Included V-groove profile angle. Default: 90 degrees.
     #[serde(default)]
     pub angle: Option<AngleExpr>,
-    /// Helix angle measured from the stock axis. Defaults to 30° for helical patterns.
+    /// Diagonal or Diamond family angle from the cylinder axis or planar pattern direction. Defaults to 30°.
     #[serde(default)]
     pub helix_angle: Option<AngleExpr>,
     /// Rotation about the exterior normal of a planar face, default zero.
@@ -57,10 +57,10 @@ pub struct KnurlParams {
     /// Axial offset on a cylinder or inward setback from all boundaries of a planar face. Default zero.
     #[serde(default)]
     pub offset: Option<LengthExpr>,
-    /// Axial length of the band. Required unless `full_length` is true.
+    /// Axial band length or planar rectangle length. For a partial planar extent, also give `planar_width`.
     #[serde(default)]
     pub length: Option<LengthExpr>,
-    /// Cover the complete cylindrical or planar extent. Requires no length and zero axial offset on cylinders.
+    /// Cover the whole face within any planar setback. Omit `length` and `planar_width`. Cylinders require zero offset.
     #[serde(default)]
     pub full_length: bool,
     #[serde(flatten, deserialize_with = "feature_common")]
@@ -117,11 +117,11 @@ fn deserialize_pattern<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Knu
 pub struct KnurlResult {
     #[serde(flatten)]
     pub feature: FeatureResult,
-    /// Whole number of grooves around the cylinder.
+    /// Cylindrical groove count or the largest planned planar groove-family count.
     pub groove_count: u32,
     /// Effective pitch in mm in the pattern's pitch convention.
     pub effective_pitch: f64,
-    /// Diameter in mm at the bottom of modeled grooves.
+    /// Diameter in mm at the bottom of modeled cylindrical grooves.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub root_diameter: Option<f64>,
 }

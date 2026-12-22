@@ -25,7 +25,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         })
         .contract(&CONTRACT)
         .output(output_schema_for::<KnurlResult>)
-        .params("face: point [x,y,z] in mm or name from model.faces; body?: body name; pattern?: a registered Knurl identifier (default straight); representation?: modeled (default) or cosmetic; pitch, depth: length expressions; helix_angle?: angle to the cylinder axis for helical patterns or planar diagonal direction (default 30 deg); planar_rotation?: rotate the planar pattern about the target face normal; planar_reference?: named straight boundary edge; angle?: included V-groove profile angle expression (default 90 deg); offset?: axial offset on cylinders or inward boundary setback on planar faces (default 0); length: the band or partial rectangle length, or full_length: true for the entire target. Returns groove_count and effective_pitch (mm), plus root_diameter (mm) for modeled Knurl."),
+        .params("face: point [x,y,z] in mm or name from model.faces; body?: body name; pattern?: a registered Knurl identifier (default straight); representation?: modeled (default) or cosmetic; pitch, depth: length expressions; helix_angle?: angle to the cylinder axis for helical patterns or planar diagonal direction (default 30 deg); planar_rotation?: rotate the planar pattern about the target face normal; planar_reference?: named straight boundary edge; planar_origin_x?, planar_origin_y?: origin in the face frame; planar_width: width of a partial planar rectangle; angle?: included V-groove profile angle expression (default 90 deg); offset?: axial offset on cylinders or inward boundary setback on planar faces (default 0); length: the band or partial rectangle length, or full_length: true for the entire target. Returns groove_count and effective_pitch (mm), plus root_diameter (mm) for modeled cylindrical Knurl."),
 ];
 
 pub(super) fn pattern_from_params(params: &Value) -> Result<KnurlPattern> {
@@ -65,7 +65,7 @@ fn knurl(s: &mut Session, p: &Value) -> Result<Value> {
     let full_length = p.get("full_length").and_then(Value::as_bool).unwrap_or(false);
     match (full_length, length.as_ref()) {
         (true, Some(_)) => return Err(bad(CMD, "give `length` or `full_length: true`, not both")),
-        (false, None) => return Err(bad(CMD, "give an axial `length` or set `full_length: true`")),
+        (false, None) => return Err(bad(CMD, "give a band or planar rectangle `length`, or set `full_length: true`")),
         _ => {}
     }
     let length_value = |key, expr: &Expr| built_length(s, expr).map_err(|e| bad(CMD, format!("{key}: {e}")));
