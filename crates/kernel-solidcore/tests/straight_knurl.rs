@@ -850,3 +850,40 @@ fn periodic_diamond_uses_exact_stock_ancestry_for_full_and_interior_bands() -> T
     }
     Ok(())
 }
+
+#[test]
+fn tilted_recessed_diamond_uses_the_exact_end_support_and_keeps_uncut_rims() -> TestResult {
+    use solidcraft_kernel_api::{KnurlGeometry, KnurlRequest, Modelling};
+    let tilt = Vec3::new(0.5, 0., 0.8660254037844386);
+    let origin = Vec3::new(12., -3., 8.);
+    let stock = cylinder(origin, tilt, 6., 8.2)?;
+    let side = wall(&stock, 6.)?;
+    for (offset, length, removed) in [(0., None, 10.910876110), (3., Some(5.2), 6.999038176)] {
+        let result = kernel::Solidcore.knurl(
+            &stock, side, KnurlRequest { geometry: KnurlGeometry::Diamond { recessed: true, angle_deg: 30. },
+                pitch: 1., depth: 0.3, angle_deg: 90., offset, length, reverse: false },
+        )?;
+        let body = result.body;
+        assert!(body.has_cached_exact_bounds());
+        let bounds = body.exact_bounds()?;
+        assert!((bounds.min.y + 9.).abs() < 1e-8 && (bounds.max.y - 3.).abs() < 1e-8);
+        let before = kernel::smlib_body(&stock)?.volume(1e-8)?;
+        let after = kernel::smlib_body(&body)?.volume(1e-8)?;
+        assert!((before-after-removed).abs() < 1.5e-4);
+        let ancestry = body.history().ok_or("missing tilted Recessed Diamond ancestry")?;
+        ancestry.check(&body,&[&stock])?;
+        if offset > 0. {
+            let bottom = (0..stock.edge_count()).find(|&edge| matches!(stock.edge_curve_kind(edge),
+                kernel::EdgeCurveKind::Circle { center, .. } if center.dist(origin) < 1e-7)).ok_or("missing lower stock rim")?;
+            let source = EdgeOrigin::Edge { operand:0, edge:bottom };
+            assert_eq!(ancestry.edges.iter().filter(|edge| edge.origins.contains(&source)).count(),1);
+        }
+        let bytes = kernel::step_export(&[&body], "Tilted Recessed Diamond witness")?;
+        let parsed = kernel::step_import(&bytes)?;
+        let [part] = parsed.bodies.as_slice() else { return Err("expected one valid tilted Diamond solid".into()); };
+        let check = kernel::validity(&part.body);
+        assert!(part.closed && check.ok() && matches!(check.smlib, Some(kernel::SmlibCheck::Valid)));
+        assert!((kernel::smlib_body(&part.body)?.volume(1e-8)? - after).abs() < 1e-6);
+    }
+    Ok(())
+}

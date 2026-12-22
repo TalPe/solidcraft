@@ -6,6 +6,7 @@ mod indexed_sewing;
 mod raised_history;
 mod raised_roles;
 mod recessed_assembly;
+mod recessed_bounds;
 mod recessed_history;
 mod recessed_template;
 mod seam_geometry;
@@ -13,7 +14,7 @@ mod tile_pipeline;
 
 use std::sync::Arc;
 
-use cad_geom::knurl::{Pattern, Plan};
+use cad_geom::knurl::{Pattern, Plan, diamond::support::EndSupport};
 use cad_geom::plane_geom::PlaneGeom;
 
 use crate::history::BodyHistory;
@@ -102,15 +103,19 @@ pub(super) fn cut(
                 crate::watch::cancelled,
             )
             .map_err(operation_error)?;
-            if !candidate.bounds_certificate {
-                return Err(invalid("dense Recessed Diamond requires two unchanged end rims or an axis-aligned cylinder"));
-            }
             let history_pass = solidcraft_profile::span("kernel", "knurl.history");
             let history = recessed_history::checked(original, &candidate, source, family.count(), tolerance, crate::watch::cancelled)
                 .map_err(operation_error)?;
             drop(history_pass);
             let bounds_pass = solidcraft_profile::span("kernel", "knurl.diamond.bounds");
-            let bounds = original.exact_bounds()?;
+            let bounds = if candidate.bounds_certificate {
+                original.exact_bounds()?
+            } else {
+                recessed_bounds::bounds(&candidate, EndSupport {
+                    frame: band.frame, radius: band.radius, height: band.height, band: extents,
+                    rows: candidate.end_rows, tolerance,
+                })?
+            };
             drop(bounds_pass);
             (candidate.body, history, bounds)
         }

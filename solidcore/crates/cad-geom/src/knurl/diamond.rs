@@ -3,6 +3,7 @@
 
 pub mod periodic_layout;
 pub mod pocket;
+pub mod support;
 pub mod trim;
 
 use super::{Pattern, Plan};
@@ -166,7 +167,7 @@ mod tests {
                 [tilted, 0., tilted],
                 2e-5
             ),
-            Admission::TiltedEnd
+            Admission::Ready
         );
     }
 
@@ -317,7 +318,7 @@ pub fn admit(
                 Err(_) => return Admission::RecessedEnd,
             };
             if collars.into_iter().all(|length| length > tolerance)
-                || (axis_aligned(axis) && length >= 2.0 * ends.axial_step)
+                || (axis.into_iter().all(f64::is_finite) && length >= 2.0 * ends.axial_step)
             {
                 Admission::Ready
             } else {
@@ -342,7 +343,7 @@ impl std::fmt::Display for Admission {
             Self::Ready => "the periodic Diamond layout is admissible",
             Self::Collars { requested, minimum } =>
                 return write!(formatter, "the Raised Diamond collar is {requested:.6} mm. It must exceed {minimum:.6} mm or reach the rim"),
-            Self::TiltedEnd => "Recessed Diamond needs two uncut collars or axis-aligned stock and at least one helical repeat",
+            Self::TiltedEnd => "Recessed Diamond needs at least one helical repeat or two uncut collars",
             Self::RecessedEnd => "the Recessed Diamond band needs a resolved pocket repeat",
             Self::RecessedClipping { offset, half_height } =>
                 return write!(formatter, "Recessed Diamond cap offset {offset:.6} mm conflicts with pocket half-height {half_height:.6} mm. Adjust the band length, pitch or depth"),

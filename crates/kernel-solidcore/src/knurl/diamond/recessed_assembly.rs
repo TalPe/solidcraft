@@ -572,6 +572,7 @@ pub struct DirectRequest {
 pub struct DirectBand {
     pub body: kernel::Body,
     pub bounds_certificate: bool,
+    pub end_rows: EndRows,
     pub intact_rims: [Option<usize>; 2],
     pub faces: Vec<FaceRole>,
 }
@@ -617,8 +618,8 @@ pub fn build(request: DirectRequest, frame: Plane, mut cancelled: impl FnMut() -
     })?;
     let [lo, hi] = plan.band();
     let length = hi - lo;
-    let EndRows { count, angular_period: period, axial_step: row_height, last, cap_rise, last_interior, pocket_half_height } =
-        rows(plan, tolerance, 500, MAX_TILES).map_err(|why| format!("the proposed Diamond end geometry was refused: {why:?}"))?;
+    let end_rows = rows(plan, tolerance, 500, MAX_TILES).map_err(|why| format!("the proposed Diamond end geometry was refused: {why:?}"))?;
+    let EndRows { count, angular_period: period, axial_step: row_height, last, cap_rise, last_interior, pocket_half_height } = end_rows;
     let template = solidcraft_profile::span("kernel", "knurl.diamond.seed");
     let rate = period / (2.0 * row_height);
     let (whole, center, half_span) = pocket(radius, depth, pitch, included, helix, tolerance, &mut cancelled)?;
@@ -716,6 +717,6 @@ pub fn build(request: DirectRequest, frame: Plane, mut cancelled: impl FnMut() -
     // repeat suffices for every lateral support and retained cap centers
     // give exact axial support for either clipped band end.
     let axis_aligned = axis_aligned([axis.x, axis.y, axis.z]);
-    let bounds_certificate = collar == [true, true] || (axis_aligned && length >= 2.0 * row_height);
-    Ok(DirectBand { body, bounds_certificate, intact_rims, faces })
+    let bounds_certificate = intact_rims.iter().all(Option::is_some) || (axis_aligned && length >= 2.0 * row_height);
+    Ok(DirectBand { body, bounds_certificate, end_rows, intact_rims, faces })
 }
