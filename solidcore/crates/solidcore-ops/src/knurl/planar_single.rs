@@ -47,6 +47,15 @@ pub enum FaceRole {
         /// Canonical side of the pocket aperture.
         flank: u32,
     },
+    /// An exposed flank of the crossed lattice, counted in both groove families.
+    Crossing {
+        /// Signed indices of the intersecting lattice cell.
+        indices: [i64; 2],
+        /// The groove family owning the flank.
+        family: u8,
+        /// Whether the flank rises along the owning family's normal.
+        rising: bool,
+    },
 }
 
 /// Exact local B-rep with one role per face.
@@ -148,7 +157,7 @@ impl Builder {
     fn face_with_holes(
         &mut self,
         vertices: &[u32],
-        holes: &[[u32; 4]],
+        holes: &[Vec<u32>],
         role: FaceRole,
     ) -> Result<()> {
         let mut corners = vertices.iter().map(|&id| self.at(id));
@@ -164,11 +173,18 @@ impl Builder {
         let n = corners
             .find_map(|point| point.ok().and_then(|p| u.cross(p - a).normalized()))
             .ok_or_else(|| refused("degenerate rectangle strip face"))?;
+        // A concave boundary may start at a reflex corner. Derive the cap's
+        // normal sign from the stock orientation, independently of that corner.
+        let n = match role {
+            FaceRole::Bottom if n.z > 0. => -n,
+            FaceRole::Land | FaceRole::Flank { .. } | FaceRole::Pocket { .. } | FaceRole::Crossing { .. } if n.z < 0. => -n,
+            _ => n,
+        };
         let v = n.cross(u);
         let uv = |p: Vec3| [(p - a).dot(u), (p - a).dot(v)];
         let mut domain = [[f64::INFINITY, f64::NEG_INFINITY]; 2];
         let mut loops = Vec::with_capacity(1 + holes.len());
-        for cycle in std::iter::once(vertices).chain(holes.iter().map(|hole| hole.as_slice())) {
+        for cycle in std::iter::once(vertices).chain(holes.iter().map(Vec::as_slice)) {
             let mut edges = Vec::with_capacity(cycle.len());
             for (&start, &end) in cycle.iter().zip(cycle.iter().cycle().skip(1)) {
                 let (edge, forward, points) = self.edge(start, end)?;
@@ -511,8 +527,11 @@ pub fn build_pockets(
             builder.face(&[mouth[flank], mouth[(flank + 1) % 4], tip], role)?;
         }
         mouth.reverse();
-        mouths.push(mouth);
+        mouths.push(mouth.to_vec());
     }
     builder.face_with_holes(&[4, 5, 6, 7], &mouths, FaceRole::Land)?;
     builder.complete()
 }
+
+pub mod crossed;
+mod support_boundaries;

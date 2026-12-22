@@ -156,10 +156,25 @@ fn prepare(body: &Body, face: usize, frame: Plane, plan: Plan, size: Option<Vec2
         None
     };
     let direct = match rectangular {
-        Some(stock) if recessed(pattern) => super::planar_single::with_contained_pockets(stock, plan, tolerance)?,
+        Some(mut stock) if recessed(pattern) => {
+            if super::planar_single::try_contained_pockets(&mut stock, plan, tolerance)? {
+                Some(stock)
+            } else {
+                super::planar_single::with_crossings(stock, plan, count, depth, true, tolerance)
+            }
+        }
         Some(stock) if counts.len() == 1 => Some(stock),
-        _ => None,
+        Some(stock) => super::planar_single::with_crossings(stock, plan, count, depth, false, tolerance),
+        None => None,
     };
+    let direct = direct.or_else(|| {
+        if !needs_direct || counts.len() != 2 || size.is_some() || setback {
+            return None;
+        }
+        super::planar_single::polygon_stock(
+            body, face, frame, &regions, low, count, crossings, depth, recessed(pattern), tolerance,
+        )
+    });
     let limit = if direct.is_some() { solidcore_ops::knurl::planar_single::MAX_GROOVES } else { planar_cuts::MAX_STARTS };
     if count > limit {
         return Err(invalid(format!(

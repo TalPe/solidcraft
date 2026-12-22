@@ -887,3 +887,53 @@ fn tilted_recessed_diamond_uses_the_exact_end_support_and_keeps_uncut_rims() -> 
     }
     Ok(())
 }
+
+#[test]
+fn dense_planar_cross_preserves_sloped_stock_and_both_cutout_boundaries() -> TestResult {
+    use cad_geom::{knurl::{Pattern, planar::Plan}, plane_geom::PlaneGeom};
+    use solidcore_record::{Loop2, Plane, Region2, Vec2};
+
+    let contour = |coords: &[[f64; 2]]| {
+        let points = coords.iter().copied().map(Vec2::from).collect::<Vec<_>>();
+        Loop2::polygon(&points)
+    };
+    let stock_profile = Region2 {
+        outer: contour(&[[0.,0.],[64.,2.],[70.,44.],[45.,48.],[39.,28.],[26.,27.],[19.,52.],[3.,46.]]),
+        holes: vec![
+            contour(&[[6.,5.],[13.,18.],[19.,6.]]),
+            contour(&[[47.,21.],[59.,22.],[60.,12.],[53.,7.],[49.,13.]]),
+        ],
+    };
+    let stock_plane = Plane::new(Vec3::ZERO, Vec3::X, Vec3::Y).ok_or("invalid stock frame")?;
+    let [stock]: [kernel::Body; 1] = kernel::extrude(&stock_plane, &[stock_profile], 0., 10.)?
+        .try_into().map_err(|_| "expected one exact polygonal stock body")?;
+    let frame = stock_plane.offset(10.);
+    let target = stock.face_at_point(Vec3::new(33., 11., 10.))?.ok_or("missing unsplit cap")?;
+    let original = stock.edge_ends(1e-7)?.into_iter().enumerate()
+        .filter(|(_, [a, b])| a.z.abs() < 1e-7 && b.z.abs() < 1e-7)
+        .map(|(edge, _)| EdgeOrigin::Edge { operand: 0, edge }).collect::<Vec<_>>();
+    assert_eq!(original.len(), 16);
+    let pattern = Pattern::CrossRecessed;
+    let plan = Plan::new(
+        pattern, 1., 0.3, std::f64::consts::FRAC_PI_2, 15.0_f64.to_radians(),
+        None, kernel::knurl::band_tolerance(&stock),
+    )?;
+    let cut = kernel::knurl::cut_planar(&stock, target, frame, plan, None, 0., pattern, 0.3)?;
+    let validity = kernel::validity(&cut.body);
+    assert!(validity.ok() && matches!(validity.smlib, Some(kernel::SmlibCheck::Valid)));
+    assert_eq!(cut.body.lumps()?.len(), 1);
+    let volume = kernel::smlib_body(&cut.body)?.volume(1e-8)?;
+    assert!((24_475. - volume - 87.992276995315).abs() < 1e-6);
+    let history = cut.body.history().ok_or("missing dense irregular Knurl history")?;
+    history.check(&cut.body, &[&stock])?;
+    for origin in original {
+        assert_eq!(history.edges.iter().filter(|edge| edge.origins.contains(&origin)).count(), 1);
+    }
+    let data = kernel::step_export(&[&cut.body], "Planar Knurl on stock with sloped walls and two cutouts")?;
+    let read = kernel::step_import(&data)?;
+    let [part] = read.bodies.as_slice() else { return Err("STEP split the irregular stock".into()); };
+    let validity = kernel::validity(&part.body);
+    assert!(part.closed && validity.ok() && matches!(validity.smlib, Some(kernel::SmlibCheck::Valid)));
+    assert!((kernel::smlib_body(&part.body)?.volume(1e-8)? - volume).abs() < 1e-6);
+    Ok(())
+}

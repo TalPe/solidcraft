@@ -10169,7 +10169,7 @@ fn planar_cosmetic_knurl_round_trips_on_a_holed_face_without_changing_its_solid(
     let body = baseline.body("Plate").unwrap();
     let index = body.body.face_at_point(cad_values::Vec3::new(5., 7., 10.)).unwrap().unwrap();
     let face = solidcraft_doc::naming::face_names(body)[index].clone();
-    let target = super::knurl_query::knurl_face(body, index).unwrap();
+    let target = crate::cmd::knurl_face(body, index).unwrap();
     assert!(target.is_planar());
     for pattern in KnurlPattern::ALL {
         let args = json!({"body":"Plate","face":face,"pattern":pattern.id(),"pitch":1.0,"depth":0.3,
@@ -10262,13 +10262,13 @@ fn planar_knurl_rejects_curved_faces_and_thin_stock_without_creating_features() 
     run(&mut session, "solid.box", json!({"length":50,"width":50,"height":0.2,"body_name":"Plate"}));
     let state = session.model.state();
     let ball = state.body("Ball").unwrap();
-    let error = super::knurl_query::knurl_face(ball, 0).unwrap_err();
+    let error = crate::cmd::knurl_face(ball, 0).unwrap_err();
     assert!(error.to_string().to_lowercase().contains("spherical"));
     let cone = state.body("Cone").unwrap();
     let wall = (0..cone.body.face_count()).find(|&face| {
         matches!(face_surface_kind(&cone.body, face), FaceSurfaceKind::Analytic(FaceSurface::Cone { .. }))
     }).unwrap();
-    let error = super::knurl_query::knurl_face(cone, wall).unwrap_err();
+    let error = crate::cmd::knurl_face(cone, wall).unwrap_err();
     assert!(error.to_string().to_lowercase().contains("conical"));
     let before = session.doc.features.len();
     let curved_faces = [
