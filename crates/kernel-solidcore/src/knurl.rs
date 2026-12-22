@@ -493,11 +493,14 @@ fn straight_checked(body: &Body, face: usize, ask: KnurlRequest) -> Result<Knurl
     if stock.as_ref().and_then(|s| s.bore.as_ref()).is_some_and(|b| profile.root() - b.radius <= tolerance) {
         return Err(invalid("groove depth leaves insufficient wall over the coaxial bore"));
     }
+    let stock_validation = solidcraft_profile::span("kernel", "knurl.validate_stock");
     let input_validity = crate::validity(body);
     if !input_validity.ok() || !matches!(input_validity.smlib, Some(crate::SmlibCheck::Valid)) {
         return Err(invalid(format!("the input body failed full geometry validation ({input_validity:?})")));
     }
+    drop(stock_validation);
     check_cancelled()?;
+    let construction = solidcraft_profile::span("kernel", "knurl.construct");
     let (result, roles, history) = if let Some(simple) = direct {
         if interior { single_skin::build(body, &band, profile, [lo, hi], tolerance)? } else { direct::build(&band, simple, profile, tolerance)? }
     } else {
@@ -517,16 +520,22 @@ fn straight_checked(body: &Body, face: usize, ask: KnurlRequest) -> Result<Knurl
         clear_band(body, &band, profile, range, tolerance, &free)?;
         compound_cut(body, &band, profile, range)?
     };
+    drop(construction);
+    let validation = solidcraft_profile::span("kernel", "knurl.validate");
     let validity = crate::validity(&result);
     if !validity.ok() || !matches!(validity.smlib, Some(crate::SmlibCheck::Valid)) || !result.validity().is_empty() || result.lumps()?.len() != 1 {
         return Err(invalid(format!("the {algorithm:?} construction did not produce one valid closed solid ({validity:?})")));
     }
+    drop(validation);
+    let volume = solidcraft_profile::span("kernel", "knurl.verify_volume");
     let before = body.volume_at(tolerance).ok_or_else(|| invalid("cannot measure the stock volume"))?;
     let after = result.volume_at(tolerance).ok_or_else(|| invalid("cannot measure the knurled volume"))?;
     let (expected, bound) = profile.removal_volume([lo, hi]);
     if !(after > 0.0 && before > after && (before - after - expected).abs() <= bound) {
         return Err(invalid(format!("the {algorithm:?} construction removed an unexpected volume")));
     }
+    drop(volume);
+    let naming = solidcraft_profile::span("kernel", "knurl.history");
     history.check(&result, &[body])?;
     let counts = [(body.face_count(), body.edge_count())];
     let result = if algorithm == Algorithm::Direct {
@@ -541,6 +550,7 @@ fn straight_checked(body: &Body, face: usize, ask: KnurlRequest) -> Result<Knurl
         result
     };
     let result = result.with_checked_history(Some(history), &counts);
+    drop(naming);
     let root_diameter = Vec2::new(profile.root(), 0.0).dist(Vec2::new(-profile.root(), 0.0));
     Ok(Knurled {
         body: result,

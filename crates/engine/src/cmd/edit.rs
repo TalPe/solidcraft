@@ -5246,11 +5246,15 @@ fn redefine(s: &mut Session, p: &Value) -> Result<Value> {
         parameters.remove("name");
     }
     trial.redefining = Some(id);
-    // A fillet or chamfer is built once, in place, by the trial's evaluation below: its
-    // constructor only makes the feature (its picks are read from the model before it), instead
-    // of also building a temporary copy that is thrown away (the round built twice per edit).
-    let blend = matches!(spec.id, "solid.fillet" | "solid.chamfer");
-    trial.construct_only = blend;
+    // Fillets, chamfers and knurls take their picks from the input model. Validate the
+    // rewritten feature at its own slot, where its result can be reused by the full replay.
+    // A suppressed knurl still needs the constructor's unsuppressed trial. Keep that path
+    // also where feature_reply checks that sheet metal preserves earlier alterations.
+    let knurl_in_place = spec.id == super::knurl::CMD
+        && !old.suppressed
+        && model_before.surface_sheets.iter().all(|sheet| sheet.altered_by.is_none());
+    let check_in_place = matches!(spec.id, "solid.fillet" | "solid.chamfer") || knurl_in_place;
+    trial.construct_only = check_in_place;
     let r = {
         // Offset Plane and Trim have no parameter mapping in `frames::map_local`: their constructors
         // map a world plane themselves, or capture a face directly in the authoring frame.
@@ -5633,15 +5637,12 @@ fn redefine(s: &mut Session, p: &Value) -> Result<Value> {
     // New optional inputs need model parameter names, while existing dimensions keep theirs.
     trial.doc_mut().name_feature_inputs(id);
     super::extrude_component::apply(&mut trial, id, &ownership, left_frame, cmd)?;
-    // What the blend's own build alone computed, reported with the rest (#5694).
+    // Count the feature's own rebuild alongside any downstream rebuilds (#5694).
     let mut built_alone = 0;
-    let mut blend_warning = None;
-    if blend {
-        // The blend first, alone, with the marker just past it, as its constructor's build was:
-        // the edit's check, also where the history marker is before the feature (a window's edit
-        // rolls back to it), and a refused edit returns before the features after it are built
-        // for nothing. Its result is kept (the shared cache), so the evaluation that shows the
-        // edit takes it instead of building the round again.
+    let mut in_place_warning = None;
+    if check_in_place {
+        // Check the edited feature even while the timeline is rolled back before it. This
+        // uses the normal evaluator and keeps its checked result for the replay below.
         let marker = trial.doc.marker;
         if let Some(place) = trial.doc.feature_index(id).map(|index| index.saturating_add(1)) {
             trial.doc_mut().marker = Some(place);
@@ -5652,7 +5653,7 @@ fn redefine(s: &mut Session, p: &Value) -> Result<Value> {
                 if let Some(e) = res.error.clone() {
                     return Err(EngineError::of_feature(res, e));
                 }
-                blend_warning = res.warning.clone();
+                in_place_warning = res.warning.clone();
             }
         }
     }
@@ -5660,9 +5661,9 @@ fn redefine(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(res) = trial.model.result(id)
         && let Some(e) = res.error.clone()
     {
-        // A blend's only build is this one: its failure is the constructor's, with its code.
+        // Preserve the feature's kernel error when its constructor only stored the definition.
         // Preserve `unretried` for any feature so a live preview can retry certified (#29568).
-        return Err(if blend || res.unretried { EngineError::of_feature(res, e) } else { EngineError::Other(e) });
+        return Err(if check_in_place || res.unretried { EngineError::of_feature(res, e) } else { EngineError::Other(e) });
     }
     // What this edit rebuilt: the trial computed the edited feature and the features after it. The
     // session's evaluation below only takes those results from what the trial kept, so its own
@@ -5761,9 +5762,8 @@ fn redefine(s: &mut Session, p: &Value) -> Result<Value> {
         built.doc_mut().marker = None;
         built.refresh();
         built.model.result(id).and_then(|r| r.warning.clone())
-    } else if rolled_back && blend {
-        // (its constructor built nothing: the warning its own build met at its place)
-        blend_warning
+    } else if rolled_back && check_in_place {
+        in_place_warning
     } else if rolled_back {
         r.get("warning").and_then(Value::as_str).map(str::to_string)
     } else {

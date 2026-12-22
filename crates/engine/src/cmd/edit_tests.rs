@@ -482,6 +482,41 @@ fn a_fillet_redefined_behind_the_marker_is_checked_at_its_place() {
     assert_eq!(s.model.last_recomputed, 0, "moving the marker past it takes the round its edit built");
 }
 
+#[test]
+fn redefining_knurl_validates_at_its_slot_and_preserves_downstream_replay() {
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"diameter":30,"height":28,"body_name":"Stock"}));
+    let params = |depth| json!({"body":"Stock","face":[15,0,13],"pattern":"diagonal_left","pitch":"8 mm",
+        "depth":depth,"offset":"3 mm","length":"20 mm","name":"Grip"});
+    let created = run(&mut s, "solid.knurl", params("0.3 mm"));
+    let grip = created["feature"].as_u64().unwrap();
+    let rim = run(&mut s, "solid.chamfer", json!({"body":"Stock","edges":[[15,0,28]],"distance":0.5}));
+    let rim = rim["feature"].as_u64().unwrap();
+    let volume = |s: &Session| solidcraft_kernel::measure(&s.model.state().body("Stock").unwrap().body).unwrap().volume;
+    let before = volume(&s);
+    let edit = |depth| json!({"feature":grip,"command":"solid.knurl","params":params(depth)});
+
+    for position in [json!("end"), json!(1)] {
+        run(&mut s, "timeline.roll_to", json!({"position":position}));
+        let old = s.doc.clone();
+        // This reaches the kernel: a positive depth is syntactically valid but
+        // at 10 mm the groove opens wider than the pitch.
+        assert!(s.execute("timeline.redefine", &edit("10 mm")).is_err());
+        assert_eq!(s.doc, old, "failed redefinition must preserve the design and marker");
+    }
+    let next = s.doc.next_id;
+    let reply = run(&mut s, "timeline.redefine", edit("0.4 mm"));
+    assert_eq!(reply["rolled_back"], true);
+    assert_eq!(reply["recomputed"], 1, "validate the rewritten feature on its own: {reply}");
+    assert_eq!(s.doc.next_id, next);
+    assert!(!s.model.state().knurl_reports.contains_key(&grip));
+    run(&mut s, "timeline.roll_to_end", json!({}));
+    assert!(s.model.result(rim).is_some_and(|result| result.error.is_none()));
+    assert_eq!(s.doc.find_feature("Grip").unwrap().id, grip);
+    assert!((s.model.state().knurl_reports[&grip].root_diameter - 29.2).abs() < 1e-9);
+    assert!(volume(&s) < before);
+}
+
 /// A redefine computes the features after the edited one once: its trial's results are kept
 /// for the session's own evaluation, though the cache holds only the last state (a large
 /// design's). The reply reports that one rebuild (#5694): a session that had to compute the
