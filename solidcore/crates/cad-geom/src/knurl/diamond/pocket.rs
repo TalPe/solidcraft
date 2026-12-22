@@ -33,7 +33,9 @@ impl PocketSection {
         let half_angle = ((included * 0.5).det_tan() * 1.0_f64.det_hypot(root * rate)).det_atan();
         let weight = root * half_angle.det_sin();
         let half_height = (half_angle - (weight / radius).det_asin()) / rate;
-        let carrier_height = 4.0_f64.max(4.0 * half_height);
+        // The rear and front trims stay one half-height clear of the
+        // temporary screw carrier's ends. The physical pocket span is unchanged.
+        let carrier_height = 4.0 * half_height;
         (half_height.is_finite() && half_height > tolerance && carrier_height.is_finite())
             .then_some(Self {
                 radius,
