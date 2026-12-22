@@ -1,7 +1,7 @@
 //! Non-editable results and additional text and color fields for tool panels.
 
 use super::{Content, Report};
-use crate::ui_kit;
+use crate::ui_kit::{self, BackingTooltipExt};
 
 const FILTER_ESCAPE: &str = "tool_form_filter_escape";
 
@@ -75,20 +75,29 @@ pub(super) fn show(ui: &mut egui::Ui, id: &str, host_id: egui::Id, control: Cont
             *control_rect = Some(response.rect);
             *changed = response.changed();
         }
-        Content::AvailableChoice { label, selected, options } => {
+        Content::AvailableChoice { label, selected, options, help } => {
             let current = options.get(*selected).map_or("", |(_, label, _)| *label);
+            let current_help = help.get(*selected).copied();
             *control_rect = Some(
                 ui_kit::row(ui, label, |ui| {
-                    ui_kit::dropdown_menu(ui, id, current, |ui| {
+                    let trigger = ui_kit::dropdown_menu(ui, id, current, |ui| {
                         for (index, &(key, label, unavailable)) in options.iter().enumerate() {
                             let text = unavailable.map_or_else(|| label.to_owned(), |reason| format!("{label} ({reason})"));
                             let response =
                                 ui.add_enabled_ui(unavailable.is_none(), |ui| ui_kit::list_picker(ui, key, &text, *selected == index)).inner;
+                            let response = match help.get(index) {
+                                Some(&tip) => response.backing_on_hover_text(tip),
+                                None => response,
+                            };
                             if response.clicked() {
                                 *selected = index;
                             }
                         }
-                    })
+                    });
+                    match current_help {
+                        Some(tip) => trigger.backing_on_hover_text(tip),
+                        None => trigger,
+                    }
                 })
                 .rect,
             );

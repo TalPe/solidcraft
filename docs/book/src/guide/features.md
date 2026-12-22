@@ -53,6 +53,46 @@ does the same.
 
 <video src="../media/features/edit.mp4" autoplay loop muted playsinline controls width="100%" aria-label="Double-clicking Extrude1 on the timeline, changing its distance to 20: the shell, fillet, hole and pattern rebuild"></video>
 
+## Knurling
+
+Open **Model › Modify › Specialize › Knurl**, then select an external cylindrical or planar
+face. Choose a pattern, pitch and extent. The timeline feature keeps these settings editable.
+
+- **Cosmetic** is the default when creating a feature in the Desktop dialog. It shows the
+  pattern quickly and keeps the original solid geometry, mass and volume. Use it for lightweight
+  mechanical design, large assemblies, or any design where the grooves only need to be visible.
+  STEP and STL exports contain the original solid and omit the cosmetic grooves.
+- **Modeled** creates physical grooves in the boundary representation. Use it when
+  manufacturing, 3D printing, geometric inspection or STEP and STL exchange requires the groove
+  geometry. Dense patterns require more computation.
+
+Editing a Knurl feature opens its saved representation. A CLI or MCP request that omits
+`representation` continues to create Modeled geometry. Set it to `"cosmetic"` for a visual
+feature through those interfaces.
+
+### Measured Desktop creation time
+
+The comparison uses the same optimized build and the same **OK to first captured viewport
+frame** endpoint in both representations. The test stock is Ø60 × 28 mm, with 1 mm pitch,
+0.3 mm depth, a 90° groove angle and a 30° helix angle where applicable. Straight uses an
+interior band and the other patterns use the full length. The captured frame includes screenshot
+readback, so the figures include capture overhead.
+
+| Pattern | Cosmetic | Modeled | Modeled time ÷ Cosmetic time |
+| --- | ---: | ---: | ---: |
+| Straight | 1.200 s | 2.719 s | 2.3× |
+| Diagonal Left | 1.195 s | 3.945 s | 3.3× |
+| Diagonal Right | 1.211 s | 4.092 s | 3.4× |
+| Diamond Raised | 1.182 s | 56.846 s | 48.1× |
+| Diamond Recessed | 1.226 s | 91.192 s | 74.4× |
+| Cross Raised | 1.184 s | 39.883 s | 33.7× |
+| Cross Recessed | 1.212 s | 30.805 s | 25.4× |
+
+Across these cases the Cosmetic feature appeared in the timeline 0.14–0.15 seconds after OK.
+For the densest measured Diamond Recessed case, the completed viewport capture was about 74×
+faster in Cosmetic. Using the **OK to feature in the timeline** endpoint for both modes, the
+same case was about 593× faster. These are measurements from one workstation and stock setup.
+
 ## The features
 
 | Panel | Features |

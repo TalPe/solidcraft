@@ -6797,7 +6797,7 @@ fn rectangular_pattern_total_length_fields_have_distinct_ids() {
 
 mod knurl {
     use super::*;
-    use solidcraft_engine::doc::knurl::KnurlPattern;
+    use solidcraft_engine::doc::knurl::{KnurlPattern, KnurlRepresentation};
 
     const COMMAND: &str = "solid.knurl";
 
@@ -6862,12 +6862,13 @@ mod knurl {
     #[test]
     fn selection_defaults_and_live_readouts() {
         let mut h = stock();
+        h.app.run("solid.sphere", json!({"center":[50,0,0],"radius":5,"body_name":"Sphere"})).unwrap();
         let upstream = h.app.session.doc.clone();
         let wall = cylinder(&h);
-        let cap = face(&h, "Stock", Vec3::new(0.0, 0.0, 28.0));
-        h.app.session.selection = vec![wall.clone(), cap.clone()];
+        let unsupported = face(&h, "Sphere", Vec3::new(55.0, 0.0, 0.0));
+        h.app.session.selection = vec![wall.clone(), unsupported.clone()];
         h.step(&json!({"start":COMMAND})).unwrap();
-        assert_eq!(dialog(&h).inputs.len(), 1);
+        assert_eq!(dialog(&h).inputs.len(), 2);
         enabled(&mut h, false);
         click(&mut h, "dialog:cancel");
 
@@ -6875,7 +6876,7 @@ mod knurl {
         h.step(&json!({"start":COMMAND})).unwrap();
         assert!(sels(dialog(&h), 0).is_empty());
         enabled(&mut h, false);
-        add_pick(&mut h, cap);
+        add_pick(&mut h, unsupported);
         enabled(&mut h, false);
         assert!(commands(&h).is_err());
 
@@ -6887,6 +6888,13 @@ mod knurl {
             (k.pattern, k.pitch.as_str(), k.depth.as_str(), k.angle.as_str(), k.full_length),
             (KnurlPattern::Straight, "1.0 mm", "0.3 mm", "90 deg", true)
         );
+        assert_eq!(k.representation, KnurlRepresentation::Cosmetic);
+        assert_eq!(commands(&h).unwrap()[0].1["representation"], "cosmetic");
+        assert!(scenario::handle_at("dialog:knurl_root_diameter").is_none());
+        click(&mut h, "dialog:knurl_representation");
+        click(&mut h, "dialog:list:modeled");
+        enabled(&mut h, true);
+        assert!(commands(&h).unwrap()[0].1.get("representation").is_none());
         expect_length(&h, "Diameter", 30.0);
         expect_value(&h, "Groove count", "94");
         expect_length(&h, "Effective pitch", 1.002635953273);
@@ -6967,6 +6975,7 @@ mod knurl {
             add_pick(&mut h, wall.clone());
             enabled(&mut h, true);
         }
+        draft(&mut h).representation = KnurlRepresentation::Modeled;
         // This depth is too large for the tube's 0.4 mm wall even when the wide pitch
         // leaves plenty of room for each groove.
         draft(&mut h).pitch = "2 mm".into();
@@ -7025,6 +7034,7 @@ mod knurl {
         let pitch = turn / f64::from(requested);
         let knurl = draft(&mut h);
         knurl.pattern = KnurlPattern::DiamondRaised;
+        knurl.representation = KnurlRepresentation::Modeled;
         knurl.pitch = format!("{pitch:.10} mm");
         knurl.depth = format!("{:.10} mm", (0.3 * pitch).min(0.3));
         enabled(&mut h, false);
@@ -7061,6 +7071,7 @@ mod knurl {
         let mut h = stock();
         open_with_preselection(&mut h);
         draft(&mut h).pattern = KnurlPattern::CrossRaised;
+        draft(&mut h).representation = KnurlRepresentation::Modeled;
         draft(&mut h).pitch = "1 mm".into();
         enabled(&mut h, true);
         expect_value(&h, "Groove count", "94");
@@ -7089,8 +7100,34 @@ mod knurl {
     }
 
     #[test]
+    fn new_knurls_default_to_cosmetic_on_both_surfaces_and_keep_it_when_edited() {
+        let mut h = stock();
+        let wall = cylinder(&h);
+        let cap = face(&h, "Stock", Vec3::new(0.0, 0.0, 28.0));
+        for target in [wall, cap] {
+            h.app.session.selection = vec![target];
+            h.step(&json!({"start":COMMAND})).unwrap();
+            for pattern in KnurlPattern::ALL.into_iter().filter(|pattern| pattern.is_available()) {
+                draft(&mut h).pattern = pattern;
+                enabled(&mut h, true);
+                assert_eq!(commands(&h).unwrap()[0].1["representation"], "cosmetic", "{pattern:?}");
+            }
+            click(&mut h, "dialog:cancel");
+        }
+
+        open_with_preselection(&mut h);
+        let (_, params) = commands(&h).unwrap().remove(0);
+        click(&mut h, "dialog:cancel");
+        h.app.run(COMMAND, params).unwrap();
+        let id = h.app.session.doc.features.last().unwrap().id;
+        h.app.edit_feature(id);
+        h.settle();
+        assert_eq!(draft(&mut h).representation, KnurlRepresentation::Cosmetic);
+        assert_eq!(commands(&h).unwrap()[0].1["representation"], "cosmetic");
+    }
+
+    #[test]
     fn representation_and_helix_controls_follow_the_selected_knurl_pattern() {
-        use solidcraft_engine::doc::knurl::KnurlRepresentation;
         let mut h = stock();
         h.app.run("parameters.add", json!({"name":"knurl_beta","expression":"35 deg"})).unwrap();
         open_with_preselection(&mut h);
@@ -7170,6 +7207,7 @@ mod knurl {
         open_with_preselection(&mut h);
         assert!(matches!(sels(dialog(&h), 0), [Sel::Face { body, .. }] if body == "Stock"));
         let k = draft(&mut h);
+        k.representation = KnurlRepresentation::Modeled;
         k.pitch = "shaft_pitch / 2".into();
         k.full_length = false;
         k.offset = "1 mm + 2 mm".into();
@@ -7200,6 +7238,7 @@ mod knurl {
         assert!(matches!(dialog(&h).editing, Some((feature, _)) if feature == id));
         assert_eq!(sels(dialog(&h), 0).len(), 1);
         let k = draft(&mut h);
+        assert_eq!(k.representation, KnurlRepresentation::Modeled);
         assert_eq!((k.pitch.as_str(), k.offset.as_str(), k.length.as_str(), k.full_length), ("shaft_pitch / 2", "1 mm + 2 mm", "2 cm", false));
         expect_value(&h, "Groove count", "94");
         draft(&mut h).pitch = "1.5 mm".into();
@@ -7240,6 +7279,7 @@ mod knurl {
         reopened.app.edit_feature(id);
         reopened.settle();
         assert_eq!(draft(&mut reopened).pitch, "1.5 mm");
+        assert_eq!(draft(&mut reopened).representation, KnurlRepresentation::Modeled);
         assert_eq!(sels(dialog(&reopened), 0).len(), 1);
         expect_value(&reopened, "Groove count", "63");
         expect_length(&reopened, "Diameter", 30.0);

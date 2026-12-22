@@ -71,7 +71,11 @@ impl Default for Knurl {
     fn default() -> Self {
         Self {
             pattern: KnurlPattern::default(),
-            representation: KnurlRepresentation::Modeled,
+            representation: if cfg!(target_arch = "wasm32") {
+                KnurlRepresentation::Modeled
+            } else {
+                KnurlRepresentation::Cosmetic
+            },
             pitch: PRESETS[3].into(),
             depth: "0.3 mm".into(),
             angle: "90 deg".into(),
@@ -227,7 +231,7 @@ pub(crate) fn rows(app: &SolveApp, host: &mut impl ToolBody, draft: &mut Knurl, 
     let mut pattern = KnurlPattern::ALL.iter().position(|p| *p == draft.pattern).unwrap_or_default();
     host.show([
         Field::content("knurl_pattern_group", Content::Heading(tr!("knurl.ui.pattern_group"))),
-        Field::content("knurl_pattern", Content::AvailableChoice { label: tr!("knurl.ui.pattern"), selected: &mut pattern, options: &patterns })
+        Field::content("knurl_pattern", Content::AvailableChoice { label: tr!("knurl.ui.pattern"), selected: &mut pattern, options: &patterns, help: &[] })
             .target("dialog:knurl_pattern"),
         Field::content("knurl_geometry", Content::Heading(tr!("knurl.ui.geometry"))),
     ]);
@@ -239,9 +243,10 @@ pub(crate) fn rows(app: &SolveApp, host: &mut impl ToolBody, draft: &mut Knurl, 
         ("modeled", tr!("knurl.ui.modeled"), None),
         ("cosmetic", tr!("knurl.ui.cosmetic"), None),
     ];
+    let help = [tr!("knurl.ui.modeled_tip"), tr!("knurl.ui.cosmetic_tip")];
     let mut representation = usize::from(!draft.representation.is_modeled());
     host.show([Field::content("knurl_representation", Content::AvailableChoice {
-        label: tr!("knurl.ui.representation"), selected: &mut representation, options: &representations,
+        label: tr!("knurl.ui.representation"), selected: &mut representation, options: &representations, help: &help,
     }).target("dialog:knurl_representation")]);
     draft.representation = if representation == 0 { KnurlRepresentation::Modeled } else { KnurlRepresentation::Cosmetic };
 
