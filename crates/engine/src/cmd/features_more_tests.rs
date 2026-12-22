@@ -128,7 +128,7 @@ fn knurl_refusals_leave_the_document_and_body_intact() {
     let features = s.doc.features.len();
     let base = json!({"body":"Stock", "face":[0,15,13], "pitch":1, "depth":0.3, "length":20});
     for (key, value, reason) in [
-        ("face", json!([0, 0, 28]), "cylindrical"),
+        ("face", json!([0, 0, 28]), "positive width and length"),
         ("face", json!("missing-face"), "missing-face"),
         ("pitch", json!(0), "pitch"),
         ("pitch", json!(0.1), "grooves"),

@@ -7028,8 +7028,11 @@ mod knurl {
     fn knurl_refusals_stay_at_the_footer_and_clear_on_valid_input() {
         let mut h = stock();
         open_with_preselection(&mut h);
-        let limit = cad_geom::knurl::crossing::MAX_GROOVES;
-        let requested = limit + 7;
+        #[cfg(feature = "solidcore")]
+        let (limit, crossing_limit) = (cad_geom::knurl::diamond::MAX_STARTS, cad_geom::knurl::diamond::MAX_TILES);
+        #[cfg(not(feature = "solidcore"))]
+        let (limit, crossing_limit) = (cad_geom::knurl::crossing::MAX_GROOVES, cad_geom::knurl::crossing::MAX_INTERSECTIONS);
+        let requested = limit * 3 + 7;
         let turn = std::f64::consts::PI * 30.0 * (std::f64::consts::PI / 6.0).cos();
         let pitch = turn / f64::from(requested);
         let knurl = draft(&mut h);
@@ -7043,19 +7046,20 @@ mod knurl {
         h.frames(3);
         assert!(scenario::handle_at("dialog:validation").is_some(), "validation scrolled away");
         assert!(scenario::handle_at("dialog:ok").is_some(), "actions scrolled away");
-        let density = |text: &str| text.contains(&requested.to_string()) && text.contains(&limit.to_string());
+        let density = |text: &str| text.contains(&format!("{requested} grooves")) && text.contains(&format!("Limit {limit}"));
+        let crossings = |text: &str| text.contains("crossings") && text.contains(&format!("current limit is {crossing_limit}"));
         let check = match &dialog(&h).kind {
             Kind::Knurl(draft) => draft.validation(&h.app.session, &dialog(&h).inputs),
             _ => unreachable!(),
         };
         assert!(check.iter().any(|text| density(text)));
-        assert!(check.iter().any(|text| text.contains("partial length")));
+        assert!(check.iter().any(|text| crossings(text)));
         draft(&mut h).depth = "16 mm".into();
         draft(&mut h).angle = "190 deg".into();
         enabled(&mut h, false);
         let check = commands(&h).unwrap_err();
         assert!(check.contains("190") && check.contains("16") && check.contains("tolerance zone"));
-        assert!(density(&check) && check.contains("partial length"));
+        assert!(density(&check) && crossings(&check));
         let draft = draft(&mut h);
         draft.pitch = "1 mm".into();
         draft.depth = "0.3 mm".into();
@@ -7123,7 +7127,10 @@ mod knurl {
         h.app.edit_feature(id);
         h.settle();
         assert_eq!(draft(&mut h).representation, KnurlRepresentation::Cosmetic);
-        assert_eq!(commands(&h).unwrap()[0].1["representation"], "cosmetic");
+        let edits = commands(&h).unwrap();
+        assert_eq!(edits[0].0, "timeline.redefine");
+        assert_eq!(edits[0].1["command"], COMMAND);
+        assert_eq!(edits[0].1["params"]["representation"], "cosmetic");
     }
 
     #[test]
