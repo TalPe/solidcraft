@@ -385,6 +385,11 @@ pub(crate) fn volume(body: &Body, relative_accuracy: f64) -> Result<f64> {
     crate::stop::unstoppable(|| call::ops_on("brep_volume", &[("brep", body)], || body.volume(relative_accuracy)))
 }
 
+pub(crate) fn manifold_volume(body: &Body, relative_accuracy: f64) -> Result<f64> {
+    let relative_accuracy = measure::accuracy(relative_accuracy)?;
+    call::ops_on("brep_manifold_volume", &[("brep", body)], || body.manifold_volume(relative_accuracy))
+}
+
 /// Face, edge and vertex counts ([`Body::counts`]).
 pub(crate) fn counts(body: &Body) -> Result<[usize; 3]> {
     crate::stop::unstoppable(|| call::ops_on("counts", &[("brep", body)], || body.counts()))

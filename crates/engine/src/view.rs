@@ -1449,6 +1449,11 @@ fn build_scene(
         .flatten()
         .collect();
     let mut thread_budget = crate::cosmetic_threads::Budget::default();
+    let mut knurl_budget = crate::cosmetic_threads::Budget::default();
+    let mut knurl_marks = std::collections::HashMap::<&str, Vec<_>>::new();
+    for mark in &st.knurl_marks {
+        knurl_marks.entry(mark.body.as_str()).or_default().push(mark);
+    }
     // Where the section cuts each closed solid body, by its mesh in `sc.meshes`: their hatches.
     let mut cuts: Vec<(usize, u64, Vec<(Vec3, Vec3)>)> = Vec::new();
     // A body at 0% display opacity (`browser.opacity`) is not drawn, so it is not meshed for it.
@@ -1544,11 +1549,25 @@ fn build_scene(
             .then(|| s.thickness_map(body))
             .flatten()
             .filter(|m| m.skipped.is_none() && std::ptr::eq(m.source_mesh.as_ptr(), Arc::as_ptr(&mesh)));
+        let mut procedural_relief = Vec::new();
         let (drawn_mesh, values) = match thickness {
             Some(m) => (Arc::clone(&m.mesh), Some(m.values.clone())),
-            None => (Arc::clone(&mesh), None),
+            None => {
+                let mut relief = None;
+                if opacity * shown >= solidcraft_viewport::SEE_THROUGH
+                    && all_faces_opaque.unwrap_or_else(|| s.doc.face_colors(body).iter().all(|(_, look)| look.opacity >= 0.999))
+                    && let Some(marks) = knurl_marks.get(body.name.as_str())
+                {
+                    relief = crate::cosmetic_threads::knurl_mesh(body, &mesh, marks, &mut knurl_budget).map(Arc::new);
+                    if relief.is_none() {
+                        procedural_relief = crate::cosmetic_threads::knurl_relief(body, marks, &mut knurl_budget);
+                    }
+                }
+                (relief.unwrap_or_else(|| Arc::clone(&mesh)), None)
+            }
         };
         sc.meshes.push(SceneMesh {
+            relief: procedural_relief,
             mesh: drawn_mesh,
             color,
             face_colors,

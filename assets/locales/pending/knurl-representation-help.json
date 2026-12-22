@@ -1,0 +1,10 @@
+{
+  "en": {
+    "knurl.ui.cosmetic_tip": "Fast, lightweight visual representation. Preserves solid geometry, mass and volume. Grooves are not included as physical geometry in STEP or STL exports.",
+    "knurl.ui.modeled_tip": "Creates physical grooves in the solid geometry, included in STEP and STL exports. Dense patterns may require longer computation times."
+  },
+  "he": {
+    "knurl.ui.cosmetic_tip": "תצוגה חזותית מהירה וקלה. הגאומטריה, המסה והנפח של הגוף נשמרים. החריצים אינם נכללים כגאומטריה פיזית בייצוא STEP או STL.",
+    "knurl.ui.modeled_tip": "יוצר חריצים פיזיים בגאומטריה של הגוף. החריצים נכללים בייצוא STEP ו־STL. תבניות צפופות עשויות לדרוש זמן חישוב ארוך יותר."
+  }
+}

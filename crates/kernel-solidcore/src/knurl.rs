@@ -14,13 +14,24 @@ use solidcore_record::{
     Plane, Region2, Vec2, Vec3,
     brep::{Loop, Surface},
 };
-use solidcraft_kernel_api::{KnurlRequest, KnurlResult};
+use solidcraft_kernel_api::{KnurlGeometry, KnurlRequest, KnurlResult};
 
 use crate::history::{BodyHistory, Change, EdgeOrigin, EdgeProv, FaceOrigin, FaceProv, History, Side};
 use crate::{Body, BoolOp, KernelError, Result};
 
+mod cross_direct;
+mod crossing;
+mod diagonal;
+mod diamond;
 mod direct;
+mod planar;
+mod planar_single;
 mod single_skin;
+
+pub use planar::{assess_planar, cut_planar, inset_planar_regions, planar_relief_mask};
+
+pub use solidcore_ops::knurl::cross::{ring_clearance as cross_ring_clearance};
+pub use solidcore_ops::knurl::cross::{MAX_GROOVES as CROSS_DIRECT_LIMIT, MAX_INTERSECTIONS as CROSS_DIRECT_INTERSECTIONS, MIN_ANGULAR_GROOVES as CROSS_DIRECT_MIN_ANGULAR};
 
 pub const DIRECT_LIMIT: u32 = 500;
 pub const CUT_LIMIT: u32 = 100;
@@ -335,6 +346,7 @@ fn clear_band(body: &Body, band: &Band, profile: Profile, range: [f64; 2], toler
 /// The result is returned only after validation and lineage checks succeed.
 pub fn straight(body: &Body, face: usize, ask: Request) -> Result<Knurled> {
     let ask = KnurlRequest {
+        geometry: KnurlGeometry::Straight,
         pitch: ask.pitch,
         depth: ask.depth,
         angle_deg: ask.angle_deg,
@@ -351,13 +363,41 @@ pub fn supports_stock(body: &Body) -> bool {
     body.held_body().is_none() || body.own().is_some()
 }
 
+/// Stock shape accepted by the direct cylindrical construction.
+pub enum CylindricalStock {
+    /// Clear cylindrical stock with two disk caps.
+    Solid,
+    /// A coaxial tube with annular caps.
+    Hollow {
+        /// Radius of the through bore, in millimetres.
+        bore_radius: f64,
+    },
+}
+
+/// Classify the same complete rim-and-cap topology used by modeled admission.
+/// This is a structural inspection and performs no cuts or full-body validation.
+pub fn cylindrical_stock(body: &Body, face: usize) -> Option<CylindricalStock> {
+    if !supports_stock(body) || body.is_surface() || body.is_mesh() || body.shell_count() != 1 || body.material_region_count() != 1 {
+        return None;
+    }
+    let body = body.own().unwrap_or(body);
+    let tolerance = band_tolerance(body);
+    let cylinder = crate::topo::exact_cylinder_face(body, face).filter(|cylinder| !cylinder.internal)?;
+    let band = cylinder_band(body, face, tolerance, &cylinder)?;
+    let stock = simple_stock(body, &band, tolerance)?;
+    Some(match stock.bore {
+        Some(bore) => CylindricalStock::Hollow { bore_radius: bore.radius },
+        None => CylindricalStock::Solid,
+    })
+}
+
 /// Axial-band and groove construction tolerance, shared with the Desktop form.
 pub fn band_tolerance(body: &Body) -> f64 {
     2.0 * body.ray_tolerance()
 }
 
 pub(crate) fn routed(body: &Body, face: usize, ask: KnurlRequest) -> Result<KnurlResult<Body>> {
-    crate::guard("straight knurl", || {
+    crate::guard("knurl", || {
         if !supports_stock(body) {
             return Err(invalid("use a solid owned by the SolidCore kernel"));
         }
@@ -378,7 +418,20 @@ pub(crate) fn routed(body: &Body, face: usize, ask: KnurlRequest) -> Result<Knur
         } else {
             body
         };
-        let Knurled { body, groove_count, effective_pitch, root_diameter, .. } = straight_checked(body, face, ask)?;
+        let Knurled { body, groove_count, effective_pitch, root_diameter, .. } = match ask.geometry {
+            KnurlGeometry::Straight => straight_checked(body, face, ask)?,
+            KnurlGeometry::Diagonal { left, angle_deg } => diagonal::build(body, face, ask, left, angle_deg)?,
+            KnurlGeometry::Diamond { recessed, angle_deg } => crossing::build(
+                body, face, ask,
+                if recessed { cad_geom::knurl::Pattern::DiamondRecessed } else { cad_geom::knurl::Pattern::DiamondRaised },
+                Some(angle_deg),
+            )?,
+            KnurlGeometry::Cross { recessed } => crossing::build(
+                body, face, ask,
+                if recessed { cad_geom::knurl::Pattern::CrossRecessed } else { cad_geom::knurl::Pattern::CrossRaised },
+                None,
+            )?,
+        };
         #[cfg(feature = "backend-loopback")]
         let body = if loopback { crate::loopback::hold(crate::loopback::unhold(body)) } else { body };
         Ok(KnurlResult { body, groove_count, effective_pitch, root_diameter })
@@ -387,6 +440,14 @@ pub(crate) fn routed(body: &Body, face: usize, ask: KnurlRequest) -> Result<Knur
 
 fn check_cancelled() -> Result<()> {
     if crate::watch::cancelled() { Err(crate::watch::cancelled_error("knurl")) } else { Ok(()) }
+}
+
+// The admission check needs the B-rep's enclosed volume at the existing
+// measurement accuracy. Integrating area, centroid and inertia is unnecessary.
+fn checked_knurl_volume(body: &Body) -> Result<f64> {
+    body.smlib()?
+        .manifold_volume(solidcraft_smlib::MEASURE_ACCURACY)
+        .map_err(|error| crate::smlib_error("Knurl volume", error))
 }
 
 fn straight_checked(body: &Body, face: usize, ask: KnurlRequest) -> Result<Knurled> {
@@ -432,11 +493,14 @@ fn straight_checked(body: &Body, face: usize, ask: KnurlRequest) -> Result<Knurl
     if stock.as_ref().and_then(|s| s.bore.as_ref()).is_some_and(|b| profile.root() - b.radius <= tolerance) {
         return Err(invalid("groove depth leaves insufficient wall over the coaxial bore"));
     }
+    let stock_validation = solidcraft_profile::span("kernel", "knurl.validate_stock");
     let input_validity = crate::validity(body);
     if !input_validity.ok() || !matches!(input_validity.smlib, Some(crate::SmlibCheck::Valid)) {
         return Err(invalid(format!("the input body failed full geometry validation ({input_validity:?})")));
     }
+    drop(stock_validation);
     check_cancelled()?;
+    let construction = solidcraft_profile::span("kernel", "knurl.construct");
     let (result, roles, history) = if let Some(simple) = direct {
         if interior { single_skin::build(body, &band, profile, [lo, hi], tolerance)? } else { direct::build(&band, simple, profile, tolerance)? }
     } else {
@@ -456,16 +520,22 @@ fn straight_checked(body: &Body, face: usize, ask: KnurlRequest) -> Result<Knurl
         clear_band(body, &band, profile, range, tolerance, &free)?;
         compound_cut(body, &band, profile, range)?
     };
+    drop(construction);
+    let validation = solidcraft_profile::span("kernel", "knurl.validate");
     let validity = crate::validity(&result);
     if !validity.ok() || !matches!(validity.smlib, Some(crate::SmlibCheck::Valid)) || !result.validity().is_empty() || result.lumps()?.len() != 1 {
         return Err(invalid(format!("the {algorithm:?} construction did not produce one valid closed solid ({validity:?})")));
     }
+    drop(validation);
+    let volume = solidcraft_profile::span("kernel", "knurl.verify_volume");
     let before = body.volume_at(tolerance).ok_or_else(|| invalid("cannot measure the stock volume"))?;
     let after = result.volume_at(tolerance).ok_or_else(|| invalid("cannot measure the knurled volume"))?;
     let (expected, bound) = profile.removal_volume([lo, hi]);
     if !(after > 0.0 && before > after && (before - after - expected).abs() <= bound) {
         return Err(invalid(format!("the {algorithm:?} construction removed an unexpected volume")));
     }
+    drop(volume);
+    let naming = solidcraft_profile::span("kernel", "knurl.history");
     history.check(&result, &[body])?;
     let counts = [(body.face_count(), body.edge_count())];
     let result = if algorithm == Algorithm::Direct {
@@ -480,6 +550,7 @@ fn straight_checked(body: &Body, face: usize, ask: KnurlRequest) -> Result<Knurl
         result
     };
     let result = result.with_checked_history(Some(history), &counts);
+    drop(naming);
     let root_diameter = Vec2::new(profile.root(), 0.0).dist(Vec2::new(-profile.root(), 0.0));
     Ok(Knurled {
         body: result,

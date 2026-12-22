@@ -60,7 +60,7 @@ impl Modelling for Solidcore {
         crate::ops::boolean(a, b, op)
     }
 
-    fn straight_knurl(&self, body: &Body, face: usize, request: KnurlRequest) -> Result<KnurlResult<Body>> {
+    fn knurl(&self, body: &Body, face: usize, request: KnurlRequest) -> Result<KnurlResult<Body>> {
         crate::knurl::routed(body, face, request)
     }
 

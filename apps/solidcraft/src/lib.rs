@@ -3078,7 +3078,14 @@ fn wgpu_options(cpu: bool, preference: Option<&str>) -> eframe::egui_wgpu::WgpuC
         // adapter's own sample counts and 32-bit float depth with stencil where offered
         // (`window_device_request`).
         let base = setup.device_descriptor.clone();
-        setup.device_descriptor = std::sync::Arc::new(move |adapter| solidcraft_viewport_gpu::window_device_request(adapter, base(adapter)));
+        let profile_frames = startup::env_on(std::env::var("SOLIDCRAFT_PROFILE_FRAMES").ok().as_deref());
+        setup.device_descriptor = std::sync::Arc::new(move |adapter| {
+            let mut request = solidcraft_viewport_gpu::window_device_request(adapter, base(adapter));
+            if profile_frames {
+                request.required_features |= adapter.features() & eframe::wgpu::Features::TIMESTAMP_QUERY;
+            }
+            request
+        });
     }
     options
 }

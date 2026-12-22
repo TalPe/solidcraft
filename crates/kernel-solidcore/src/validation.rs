@@ -283,7 +283,7 @@ fn check_imported_stitched(what: &str, body: &Body) -> Result<DecodedCheck> {
 /// against its definition again, which can cost as much as the blend that made it. The check owns
 /// a copy of the form, so the token over this thread's work stops it. A record the import refuses
 /// goes to [`check_decoded`], which says why.
-fn check_imported(what: &str, body: &Body) -> Result<DecodedCheck> {
+pub(crate) fn check_imported(what: &str, body: &Body) -> Result<DecodedCheck> {
     if let Some(held) = held_check(body) {
         return held;
     }
@@ -1190,8 +1190,10 @@ pub fn detach_kept(body: &Body) -> KeptCheck {
     if let Some((u, operands)) = body.unchecked.as_deref().and_then(|u| u.take(&body.record).map(|o| (u, o))) {
         return KeptCheck(Kept::Step { what: u.what.clone(), body: Box::new(body.clone()), operands, cut_target: u.cut_target }, stop);
     }
-    // Another kernel's body does not change: its kernel checks it when the check runs.
-    if body.held_body().is_some() {
+    // A step such as Knurl may already have checked this exact record. Keep its
+    // shared verdict for the worker, which still checks its cancellation token.
+    // Another kernel's body is likewise checked by its own kernel in the worker.
+    if body.held_body().is_some() || known_now(body).is_some_and(|check| check.is_valid()) {
         return KeptCheck(Kept::Step { what: "SMLib".to_string(), body: Box::new(body.clone()), operands: Vec::new(), cut_target: None }, stop);
     }
     KeptCheck(Kept::Copy(Box::new(body.smlib().and_then(|b| b.try_clone().map_err(|e| crate::smlib_error("SMLib copy", e))))), stop)
@@ -1349,6 +1351,22 @@ mod tests {
             k.check = Some(solidcraft_smlib::CheckReport { failures: 1, text: "SmFace::Test #34 Face has partially Coincident Edges: known".into() })
         });
         assert!(matches!(check_imported("SMLib", &other), Ok(DecodedCheck::Refused(t)) if t.contains("known")));
+    }
+
+    #[test]
+    fn detached_end_check_reuses_the_full_pass_for_the_same_record() {
+        let body = crate::cylinder(solidcore_record::Vec3::new(0.0, 0.0, 0.0), solidcore_record::Vec3::Z, 3.0, 10.0).unwrap();
+        assert_eq!(failing_check(&body).unwrap(), Checked::Passed);
+        let shared = detach_kept(&body);
+        assert!(matches!(&shared.0, Kept::Step { body: checked, .. } if Arc::ptr_eq(&body.known, &checked.known)));
+        assert!(shared.run().is_ok());
+
+        let stop = solidcraft_smlib::stop::Stop::new();
+        let cancelled = stop.within(|| detach_kept(&body));
+        stop.stop();
+        let result = cancelled.run();
+        assert!(result.as_ref().is_err_and(|error| error.to_string().contains("cancelled")), "{result:?}");
+        assert!(known_check(&body).is_some_and(|check| check.is_valid()));
     }
 
     /// A check that fails only warning tests of a curve keeps the body; a face test failed

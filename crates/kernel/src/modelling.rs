@@ -509,10 +509,57 @@ pub fn chamfer(body: &Body, edges: &[Vec3], distance: f64) -> Result<Body> {
 ///
 /// # Errors
 /// The selected face or dimensions are invalid, or the body cannot be knurled safely.
-pub fn straight_knurl(body: &Body, face: usize, request: crate::KnurlRequest) -> Result<crate::KnurlResult> {
+pub fn straight_knurl(body: &Body, face: usize, mut request: crate::KnurlRequest) -> Result<crate::KnurlResult> {
+    request.geometry = crate::KnurlGeometry::Straight;
+    knurl(body, face, request)
+}
+
+/// Cut the requested geometric pattern on an exact external cylindrical face.
+///
+/// # Errors
+/// The selected stock or dimensions do not admit the requested operation.
+pub fn knurl(body: &Body, face: usize, request: crate::KnurlRequest) -> Result<crate::KnurlResult> {
     crate::result_versions::mark(OpKind::Extrude);
     match which(OpKind::Knurl) {
-        Which::Solidcore => crate::held_kernel::reran(OpKind::Knurl.name(), || Solidcore.straight_knurl(body, face, request)),
+        Which::Solidcore => crate::held_kernel::reran(OpKind::Knurl.name(), || Solidcore.knurl(body, face, request)),
+    }
+}
+
+/// Compute the exact checked inset for planar Knurl.
+pub fn inset_planar_knurl(regions: Vec<Region2>, inset: f64, tolerance: f64) -> Result<Vec<Region2>> {
+    match which(OpKind::Knurl) {
+        Which::Solidcore => solidcraft_kernel_solidcore::knurl::inset_planar_regions(regions, inset, tolerance),
+    }
+}
+
+/// Pack the exact planar Knurl inset for the viewport.
+pub fn planar_knurl_relief_mask(regions: &[Region2]) -> Result<Vec<[[f32; 4]; 2]>> {
+    match which(OpKind::Knurl) {
+        Which::Solidcore => solidcraft_kernel_solidcore::knurl::planar_relief_mask(regions),
+    }
+}
+
+/// Measure a modeled planar Knurl without cutting stock.
+pub fn assess_planar_knurl(
+    body: &Body, face: usize, frame: Plane, plan: cad_geom::knurl::planar::Plan, size: Option<Vec2>, inset: f64, pattern: cad_geom::knurl::Pattern, depth: f64,
+) -> Result<u32> {
+    match which(OpKind::Knurl) {
+        Which::Solidcore => solidcraft_kernel_solidcore::knurl::assess_planar(body, face, frame, plan, size, inset, pattern, depth),
+    }
+}
+
+/// Cut a knurl on a certified planar stock cap, with checked unary ancestry.
+pub fn planar_knurl(
+    body: &Body, face: usize, frame: Plane, plan: cad_geom::knurl::planar::Plan, size: Option<Vec2>, inset: f64, pattern: cad_geom::knurl::Pattern, depth: f64,
+) -> Result<crate::KnurlResult> {
+    crate::result_versions::mark(OpKind::Boolean);
+    crate::result_versions::mark(OpKind::Extrude);
+    match which(OpKind::Knurl) {
+        Which::Solidcore => crate::held_kernel::reran(OpKind::Knurl.name(), || {
+            solidcraft_kernel_solidcore::guard("planar knurl", || {
+                solidcraft_kernel_solidcore::knurl::cut_planar(body, face, frame, plan, size, inset, pattern, depth)
+            })
+        }),
     }
 }
 
@@ -1607,7 +1654,7 @@ mod tests {
         let stock = crate::cylinder(Vec3::ZERO, Vec3::Z, 15.0, 28.0).unwrap();
         let face = (0..stock.face_count()).find(|&i| crate::exact_cylinder_face(&stock, i).is_some_and(|cylinder| !cylinder.internal)).unwrap();
         let foreign = Body::held(std::sync::Arc::new(Elsewhere(hold(stock))));
-        let request = crate::KnurlRequest { pitch: 4.0, depth: 0.2, angle_deg: 90.0, offset: 3.0, length: Some(20.0), reverse: false };
+        let request = crate::KnurlRequest { geometry: crate::KnurlGeometry::Straight, pitch: 4.0, depth: 0.2, angle_deg: 90.0, offset: 3.0, length: Some(20.0), reverse: false };
         let error = straight_knurl(&foreign, face, request).err().expect("foreign stock must be refused");
         assert!(error.to_string().contains("solid owned by the SolidCore kernel"), "{error}");
         assert_eq!(foreign.held_record_reads().map(|(made, _)| made), Some(false));

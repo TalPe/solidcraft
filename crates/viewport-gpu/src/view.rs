@@ -110,6 +110,7 @@ pub struct Palette {
     /// PBR materials by palette index ([`Material`]); entries past its end, or with no
     /// material, are not PBR. Only the product preview has any.
     materials: Vec<Material>,
+    relief: std::collections::BTreeMap<u32, Vec<solidcraft_viewport::surface::SurfaceRelief>>,
 }
 
 /// An opaque PBR surface for the entry of the same index: its linear base colour, metallic
@@ -176,7 +177,7 @@ impl Material {
 impl Palette {
     /// A palette whose entries are all stable (the model scene's body/face slots).
     pub fn with_stable(entries: Vec<[u8; 4]>) -> Palette {
-        Palette { stable_len: entries.len(), entries, lookup: Default::default(), hatches: Vec::new(), motions: Vec::new(), materials: Vec::new() }
+        Palette { stable_len: entries.len(), entries, ..Palette::default() }
     }
 
     /// This palette with each entry's motion slot by index (entries past `motions` have none).
@@ -260,6 +261,33 @@ impl Palette {
         if let Some(slot) = self.materials.get_mut(at) {
             *slot = material;
         }
+    }
+
+    /// Add a lighting-only pattern to a face's palette entry in timeline order.
+    pub fn set_surface_relief(&mut self, entry: PaletteIndex, relief: impl Into<solidcraft_viewport::surface::SurfaceRelief>) {
+        if (entry.0 as usize) < self.entries.len() {
+            self.relief.entry(entry.0).or_default().push(relief.into());
+        }
+    }
+
+    /// Copy the face relief of the model palette into a palette with the same stable slots.
+    pub fn with_stable_relief_from(mut self, model: &Self) -> Self {
+        self.relief.extend(model.relief.range(..self.stable_len.min(model.stable_len) as u32).map(|(&slot, relief)| (slot, relief.clone())));
+        self
+    }
+
+    /// Stable face slots with relief in the given range.
+    pub fn relief_slots(&self, first: u32, count: u32) -> impl Iterator<Item = PaletteIndex> + '_ {
+        self.relief.range(first..first.saturating_add(count)).map(|(&slot, _)| PaletteIndex(slot))
+    }
+
+    /// A separate tinted entry for a highlighted face. Relief belongs to the face and cannot
+    /// share the palette's colour-based lookup with unrelated faces using the same highlight.
+    pub fn tint_relief(&mut self, source: PaletteIndex, rgba: [u8; 4]) -> PaletteIndex {
+        let Some(relief) = self.relief.get(&source.0).cloned() else { return self.intern(rgba) };
+        let Some(tinted) = self.own_entry(rgba) else { return source };
+        self.relief.insert(tinted.0, relief);
+        tinted
     }
 
     /// The PBR materials by palette index.
@@ -438,6 +466,8 @@ pub struct DrawStats {
     /// The GPU time of the view's passes in a recent frame, while `time_passes` and where the
     /// device has timestamp queries.
     pub gpu: Option<PassTimes>,
+    /// Geometry and CPU submission time of the model scene's last upload.
+    pub model_upload: UploadStats,
 }
 
 /// What the last scene change uploaded to the GPU, in bytes: what an edit costs beyond the CPU
@@ -455,6 +485,9 @@ pub struct UploadStats {
     pub planned: u64,
     /// Vertices of planned bodies evaluated again on the GPU (chunks whose plans changed).
     pub evaluated: u64,
+    /// CPU time sending the changed scene's buffers and encoding its work.
+    /// GPU timestamps for render passes are reported independently.
+    pub cpu_us: Option<u64>,
 }
 
 /// The renderer's last [`DrawStats`], shared with the UI that shows them.
@@ -2533,6 +2566,7 @@ struct PaletteGpu {
     /// The PBR materials ([`Material`]): `MATERIAL_TEXEL_ROWS` texel rows for each palette row that has any.
     materials: wgpu::Texture,
     material_rows: u32,
+    relief_addresses: std::collections::BTreeMap<u32, u32>,
     bind: wgpu::BindGroup,
     rows: u32,
 }
@@ -2540,11 +2574,14 @@ struct PaletteGpu {
 /// Bytes of one palette texel.
 const PALETTE_TEXEL: u32 = 8;
 
+// Absolute atlas addresses are stored in float texels and loaded as integers.
+const MAX_RELIEF_TEXEL_ROWS: u32 = (1u32 << f32::MANTISSA_DIGITS) / PALETTE_WIDTH;
+
 /// The material texture for `rows` palette rows of materials (`MATERIAL_TEXEL_ROWS` texel rows each).
-fn material_texture(device: &wgpu::Device, rows: u32) -> wgpu::Texture {
+fn material_texture(device: &wgpu::Device, rows: u32, relief_rows: u32) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some("sc_materials"),
-        size: wgpu::Extent3d { width: PALETTE_WIDTH, height: MATERIAL_TEXEL_ROWS * rows.max(1), depth_or_array_layers: 1 },
+        size: wgpu::Extent3d { width: PALETTE_WIDTH, height: MATERIAL_TEXEL_ROWS * rows.max(1) + relief_rows, depth_or_array_layers: 1 },
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
@@ -2556,14 +2593,25 @@ fn material_texture(device: &wgpu::Device, rows: u32) -> wgpu::Texture {
 
 /// Palette rows `first..last` of `materials` as the material texture's texels: for each palette
 /// row, one texel row per entry of [`Material::texels`].
-fn material_bytes(materials: &[Material], first: u32, last: u32) -> Vec<u8> {
+fn material_bytes(
+    materials: &[Material],
+    relief: &std::collections::BTreeMap<u32, u32>,
+    first: u32,
+    last: u32,
+) -> Vec<u8> {
     let width = PALETTE_WIDTH as usize;
     let mut out = Vec::with_capacity((last - first) as usize * MATERIAL_TEXEL_ROWS as usize * width * 16);
     for row in first..last {
         for half in 0..MATERIAL_TEXEL_ROWS as usize {
             for col in 0..width {
-                let texels = materials.get(row as usize * width + col).map_or(Default::default(), Material::texels);
-                for v in texels[half] {
+                let index = row as usize * width + col;
+                let mut texel = materials.get(index).map_or(Default::default(), Material::texels)[half];
+                if half == 3
+                    && let Some(&address) = relief.get(&(index as u32))
+                {
+                    texel[3] = address as f32;
+                }
+                for v in texel {
                     out.extend_from_slice(&v.to_le_bytes());
                 }
             }
@@ -2573,13 +2621,66 @@ fn material_bytes(materials: &[Material], first: u32, last: u32) -> Vec<u8> {
 }
 
 /// Palette rows that hold materials (at least one, for the texture's sake).
-fn material_rows(materials: &[Material]) -> u32 {
-    u32::try_from(materials.len().div_ceil(PALETTE_WIDTH as usize)).unwrap_or(1).max(1)
+fn material_rows(palette: &Palette, max_texture_rows: u32) -> (u32, bool) {
+    let rows_for = |len: usize| u32::try_from(len.div_ceil(PALETTE_WIDTH as usize)).unwrap_or(u32::MAX).max(1);
+    let maximum = (max_texture_rows / MATERIAL_TEXEL_ROWS).max(1);
+    let ordinary = rows_for(palette.materials.len()).min(maximum);
+    let extended = rows_for(palette.len()).max(ordinary);
+    // Where a device cannot fit the relief after the full indexed palette,
+    // preserve the ordinary material addressing and do not allocate the atlas.
+    if !palette.relief.is_empty() && extended < maximum.min(MAX_RELIEF_TEXEL_ROWS / MATERIAL_TEXEL_ROWS) {
+        (extended, true)
+    } else {
+        (ordinary, false)
+    }
+}
+
+fn relief_atlas(palette: &Palette, first_row: u32, max_rows: u32) -> (std::collections::BTreeMap<u32, u32>, Vec<[f32; 4]>) {
+    let mut addresses = std::collections::BTreeMap::new();
+    let mut texels = Vec::new();
+    let first = first_row.saturating_mul(PALETTE_WIDTH);
+    let room = max_rows.saturating_sub(first_row).saturating_mul(PALETTE_WIDTH) as usize;
+    for (&slot, bands) in &palette.relief {
+        let count = bands.len();
+        let mask = |band: &solidcraft_viewport::surface::SurfaceRelief| match band {
+            solidcraft_viewport::surface::SurfaceRelief::Planar(relief) => relief.mask.len(),
+            solidcraft_viewport::surface::SurfaceRelief::Cylindrical(_) => 0,
+        };
+        let mut after_bands = texels.len().saturating_add(count.saturating_mul(6));
+        let end = bands.iter().fold(after_bands, |n, band| n.saturating_add(mask(band).saturating_mul(2)));
+        if end > room {
+            break;
+        }
+        addresses.insert(slot, first + texels.len() as u32);
+        for (i, band) in bands.iter().rev().enumerate() {
+            let mut data = band.texels();
+            if i == 0 {
+                data[5][2] = count as f32;
+            }
+            let spans = mask(band);
+            if spans != 0 {
+                data[2][3] = (first + after_bands as u32) as f32;
+                data[5][3] = 1.0 + spans as f32;
+                after_bands += 2 * spans;
+            }
+            texels.extend(data);
+        }
+        for band in bands.iter().rev() {
+            if let solidcraft_viewport::surface::SurfaceRelief::Planar(relief) = band {
+                texels.extend(relief.mask.iter().flatten().copied());
+            }
+        }
+    }
+    texels.resize(texels.len().div_ceil(PALETTE_WIDTH as usize) * PALETTE_WIDTH as usize, [0.0; 4]);
+    (addresses, texels)
 }
 
 /// Write palette rows `first..last` of `materials` into `texture`.
-fn write_materials(queue: &wgpu::Queue, texture: &wgpu::Texture, materials: &[Material], first: u32, last: u32, written: &mut u64) {
-    let bytes = material_bytes(materials, first, last);
+fn write_materials(
+    queue: &wgpu::Queue, texture: &wgpu::Texture, materials: &[Material],
+    relief: &std::collections::BTreeMap<u32, u32>, first: u32, last: u32, written: &mut u64,
+) {
+    let bytes = material_bytes(materials, relief, first, last);
     *written += bytes.len() as u64;
     queue.write_texture(
         wgpu::TexelCopyTextureInfo {
@@ -2642,9 +2743,31 @@ impl PaletteGpu {
             wgpu::Extent3d { width: PALETTE_WIDTH, height: rows, depth_or_array_layers: 1 },
         );
         let view = texture.create_view(&Default::default());
-        let material_rows = material_rows(palette.materials());
-        let materials = material_texture(device, material_rows);
-        write_materials(queue, &materials, palette.materials(), 0, material_rows, written);
+        let maximum_rows = device.limits().max_texture_dimension_2d;
+        let (material_rows, relief_enabled) = material_rows(&palette, maximum_rows);
+        let first_relief_row = MATERIAL_TEXEL_ROWS * material_rows;
+        let (relief_addresses, relief) = if relief_enabled {
+            relief_atlas(&palette, first_relief_row, maximum_rows.min(MAX_RELIEF_TEXEL_ROWS))
+        } else {
+            (Default::default(), Vec::new())
+        };
+        let relief_rows = u32::try_from(relief.len() / PALETTE_WIDTH as usize).unwrap_or(0);
+        let materials = material_texture(device, material_rows, relief_rows);
+        write_materials(queue, &materials, palette.materials(), &relief_addresses, 0, material_rows, written);
+        if relief_rows > 0 {
+            let bytes: Vec<u8> = relief.into_iter().flatten().flat_map(f32::to_le_bytes).collect();
+            *written += bytes.len() as u64;
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &materials, mip_level: 0,
+                    origin: wgpu::Origin3d { x: 0, y: first_relief_row, z: 0 },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &bytes,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(PALETTE_WIDTH * 16), rows_per_image: Some(relief_rows) },
+                wgpu::Extent3d { width: PALETTE_WIDTH, height: relief_rows, depth_or_array_layers: 1 },
+            );
+        }
         let material_view = materials.create_view(&Default::default());
         let [e3, e4, e5, e6] = bgl.environment.entries();
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -2661,7 +2784,7 @@ impl PaletteGpu {
                 bgl.motions_entry(),
             ],
         });
-        PaletteGpu { palette, texture, materials, material_rows, bind, rows }
+        PaletteGpu { palette, texture, materials, material_rows, relief_addresses, bind, rows }
     }
 
     /// Bring the texture up to `palette`, writing only the rows whose entries changed (or the
@@ -2671,7 +2794,7 @@ impl PaletteGpu {
             return;
         }
         let rows = palette_rows(&palette);
-        if rows != self.rows || material_rows(palette.materials()) != self.material_rows {
+        if rows != self.rows || material_rows(&palette, device.limits().max_texture_dimension_2d).0 != self.material_rows || self.palette.relief != palette.relief {
             *self = PaletteGpu::new(device, queue, uniform, bgl, palette, written);
             return;
         }
@@ -2684,7 +2807,7 @@ impl PaletteGpu {
             let old_row = &old[start.min(old.len())..end.min(old.len())];
             let new_row = &new[start.min(new.len())..end.min(new.len())];
             if old_row != new_row {
-                write_materials(queue, &self.materials, new, row, row + 1, written);
+                write_materials(queue, &self.materials, new, &self.relief_addresses, row, row + 1, written);
             }
         }
         let width = PALETTE_WIDTH as usize;
@@ -2891,7 +3014,13 @@ impl Batches {
         let _ = take_upload_failure();
         let mut next = self.clone();
         let mut taken = donor.as_deref().cloned();
+        #[cfg(not(target_arch = "wasm32"))]
+        let upload_started = std::time::Instant::now();
         next.upload_scene(device, queue, uniform, bgl, key, &sc, tess, oit_available, taken.as_mut(), model);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            next.uploads.cpu_us = u64::try_from(upload_started.elapsed().as_micros()).ok();
+        }
         match take_upload_failure() {
             None => {
                 next.failed_upload = None;
@@ -4326,7 +4455,7 @@ impl Renderer {
                 // The palette's PBR materials (read with `textureLoad`, never filtered).
                 wgpu::BindGroupLayoutEntry {
                     binding: 2,
-                    visibility: wgpu::ShaderStages::VERTEX,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: false },
                         view_dimension: wgpu::TextureViewDimension::D2,
@@ -4358,7 +4487,7 @@ impl Renderer {
         });
         let dummy_palette = palette_texture(device, 1);
         let dummy_view = dummy_palette.create_view(&Default::default());
-        let dummy_materials = material_texture(device, 1);
+        let dummy_materials = material_texture(device, 1, 0);
         let dummy_material_view = dummy_materials.create_view(&Default::default());
         let [e3, e4, e5, e6] = environment.entries();
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -6014,7 +6143,7 @@ impl Renderer {
     fn publish(&self, drawn: DrawStats) {
         if let Ok(mut s) = self.stats.lock() {
             let gpu = if s.time_passes { self.timer.as_ref().and_then(|t| t.last) } else { None };
-            *s = DrawStats { lowered: self.lowered, time_passes: s.time_passes, gpu, ..drawn };
+            *s = DrawStats { lowered: self.lowered, time_passes: s.time_passes, gpu, model_upload: self.uploads(), ..drawn };
         }
     }
 
@@ -7168,6 +7297,66 @@ mod tests {
             assert_eq!(palette.intern_moved(rgba, slot).0, want);
         }
         assert_eq!(palette.entries(), entries.as_slice());
+    }
+
+    #[test]
+    fn tinted_faces_keep_only_their_own_surface_relief() {
+        use super::*;
+        use solidcraft_viewport::surface::{CylindricalRelief, PlanarRelief, ReliefFamily, SurfaceRelief};
+
+        let stock = [130, 130, 130, 255];
+        let tint = [80, 110, 220, 255];
+        let mut model = Palette::with_stable(vec![stock; 3]);
+        let first = PaletteIndex(1);
+        let second = PaletteIndex(2);
+        let relief = CylindricalRelief {
+            origin: [0., 0., 0.],
+            axis: [0., 0., 1.],
+            zero: [1., 0., 0.],
+            radius: 15.,
+            band: [3., 23.],
+            depth: 0.3,
+            families: [Some(ReliefFamily { slope: Some(0.58), pitch: 1., phase: 0., half_mouth: 0.3 }), None],
+            recessed: false,
+        };
+        let inverse = CylindricalRelief { recessed: true, ..relief };
+        model.set_surface_relief(first, relief);
+        model.set_surface_relief(first, inverse);
+        let planar = PlanarRelief {
+            origin: [0., 0., 10.],
+            normal: [0., 0., 1.],
+            x: [1., 0., 0.],
+            family_normals: [Some([0., 1.]), Some([1., 0.])],
+            pitch: 1.,
+            extent: Some([8., 12.]),
+            mask: std::sync::Arc::from([[[0., 1., 0., 0.], [2., 2., 0., 0.]]]),
+            depth: 0.3,
+            half_mouth: 0.3,
+            recessed: true,
+        };
+        model.set_surface_relief(second, SurfaceRelief::Planar(planar.clone()));
+        let temporary = model.intern([1, 2, 3, 255]);
+        model.set_surface_relief(temporary, relief);
+
+        let mut highlight = Palette::with_stable(vec![stock; 3]).with_stable_relief_from(&model);
+        assert_eq!(highlight.relief_slots(0, 4).collect::<Vec<_>>(), [first, second]);
+        let one = highlight.tint_relief(first, tint);
+        let two = highlight.tint_relief(second, tint);
+        let smooth = highlight.tint_relief(PaletteIndex(0), tint);
+        assert_ne!(one, two);
+        assert_ne!(smooth, one);
+        assert_ne!(smooth, two);
+        assert_eq!(highlight.get(one), Some(tint));
+        assert_eq!(highlight.get(two), Some(tint));
+        assert_eq!(highlight.relief.get(&one.0).unwrap(), &[SurfaceRelief::from(relief), SurfaceRelief::from(inverse)]);
+        assert_eq!(highlight.relief.get(&two.0).unwrap(), &[SurfaceRelief::from(planar)]);
+        let (addresses, texels) = relief_atlas(&highlight, 1, 10);
+        let start = (addresses[&two.0] - PALETTE_WIDTH) as usize;
+        assert_eq!(texels[start + 5][3], 2.);
+        let mask = texels[start + 2][3] as usize - PALETTE_WIDTH as usize;
+        assert_eq!(texels[mask..mask + 2], [[0., 1., 0., 0.], [2., 2., 0., 0.]]);
+        assert!(!highlight.relief.contains_key(&smooth.0));
+        assert_eq!(highlight.intern(tint), smooth);
     }
 
     /// A palette at its cap gives no entry of its own: the colour is drawn with the entry it

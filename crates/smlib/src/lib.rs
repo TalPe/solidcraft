@@ -454,6 +454,12 @@ impl Brep {
         core::volume(self.core(), relative_accuracy)
     }
 
+    /// Enclosed volume for a verified solid, with integration limited to
+    /// volume where possible. The caller's stop token can cancel the query.
+    pub fn manifold_volume(&self, relative_accuracy: f64) -> Result<f64> {
+        core::manifold_volume(self.core(), relative_accuracy)
+    }
+
     /// Face, edge and vertex counts.
     pub fn counts(&self) -> Result<[usize; 3]> {
         core::counts(self.core())

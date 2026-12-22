@@ -4386,6 +4386,10 @@ fn body_scene(
     // more than once that look the same share its slots: a slot per face of every placement
     // filled the palette (`MAX_PALETTE`) at a hundred placements of a large assembly, and the
     // rest were drawn in one grey, without edges.
+    let mut knurl_marks = std::collections::HashMap::<&str, Vec<_>>::new();
+    for mark in &st.knurl_marks {
+        knurl_marks.entry(mark.body.as_str()).or_default().push(mark);
+    }
     let mut copy_keys: std::collections::HashMap<(usize, u64, bool), String> = std::collections::HashMap::new();
     let keyed: Vec<_> = shown
         .iter()
@@ -4406,7 +4410,7 @@ fn body_scene(
                 .placed_definition()
                 // A copy drawn finer than the others (zoomed in on) is drawn from its own plan, in
                 // its face slots: shared, they would name no motion, and a joint drag would leave it.
-                .filter(|_| repeated_copy(app, b) && refined(app, b).is_none())
+                .filter(|_| repeated_copy(app, b) && refined(app, b).is_none() && !knurl_marks.contains_key(b.name.as_str()))
                 .map(|definition| (definition, at_display_key(look_key(scene_doc, b, &appearance.faces, colored), display)));
             let slots = match copy {
                 Some((definition, look)) => {
@@ -4442,6 +4446,7 @@ fn body_scene(
     // on the fallback path, keeping wireframe and explicit inspection styles intact.
     sc.defer_block_edges = shaded && edges && !hidden_edges && !markers && instances.edges.is_none();
     let mut thread_budget = solidcraft_engine::cosmetic_threads::Budget::default();
+    let mut knurl_budget = solidcraft_engine::cosmetic_threads::Budget::default();
     for (b, (faded, identity, slots, copy, triangle_edge)) in shown.into_iter().zip(keyed) {
         // What an Isolate hid, shown as its edges: faint edges, no faces, never from a plan or an
         // instance (whose faces those draw).
@@ -4479,6 +4484,19 @@ fn body_scene(
             let mesh = shown_mesh(app, b, &active_bodies);
             for (a, c) in solidcraft_engine::cosmetic_threads::segments_with_budget(b, &mesh, &st.threads, &mut thread_budget) {
                 sc.line(a.to_f32(), c.to_f32(), slots.edge, 0.85, false);
+            }
+        }
+        let mut relief = None;
+        let mut procedural_relief = Vec::new();
+        if shaded && !faded && !wire && resolved.opacity * display >= 0.999
+            && resolved.face_looks.values().all(|look| look.opacity >= 0.999)
+            && let Some(marks) = knurl_marks.get(b.name.as_str())
+        {
+            if app.viewport.gpu.is_some() {
+                procedural_relief = solidcraft_engine::cosmetic_threads::knurl_relief(b, marks, &mut knurl_budget);
+            } else {
+                let mesh = drawn_mesh(app, b);
+                relief = solidcraft_engine::cosmetic_threads::knurl_mesh(b, &mesh, marks, &mut knurl_budget).map(std::sync::Arc::new);
             }
         }
         // Ghost Frame Members: see-through in the plain body colour, whatever its appearance.
@@ -4564,6 +4582,18 @@ fn body_scene(
                 made
             }
         };
+        let has_procedural_relief = !procedural_relief.is_empty();
+        if has_procedural_relief {
+            let palette = std::sync::Arc::make_mut(&mut sc.palette);
+            for (face, relief) in procedural_relief {
+                if let Some(&entry) = face_colors.get(face as usize)
+                    && entry == slots.face(face as usize)
+                    && entry != slots.body
+                {
+                    palette.set_surface_relief(entry, relief);
+                }
+            }
+        }
         let closed = b.is_closed();
         let class = plan_class(app, &face_classes);
         // A Thickness analysis colours the faces by a value at each position of the mesh it
@@ -4571,7 +4601,7 @@ fn body_scene(
         // which carry no values.
         let thickness = if wire { None } else { thickness_of(app, b) };
         // The plan is built only for a body with a class.
-        let planned = class.filter(|_| !wire && thickness.is_none()).and_then(|class| Some((drawn_plan(app, b, true)?, class)));
+        let planned = class.filter(|_| !wire && thickness.is_none() && relief.is_none()).and_then(|class| Some((drawn_plan(app, b, true)?, class)));
         let on_gpu = planned.is_some();
         if let Some((plan, class)) = planned {
             sc.planned.push(crate::gpu::PlannedBody { plan, face_colors: face_colors.to_vec(), class, closed });
@@ -4606,7 +4636,7 @@ fn body_scene(
         // It is drawn from its own triangles: an instance draws its mesh's shared edges, which
         // every copy of that mesh shares.
         let no_edges = !wire && s.doc.edgeless_bodies.contains(&b.name);
-        let instanced = if on_gpu || wire || no_edges || thickness.is_some() {
+        let instanced = if on_gpu || wire || no_edges || thickness.is_some() || relief.is_some() || has_procedural_relief {
             None
         } else if face_looks.is_empty() {
             instances.place(b, slots.instance, edge_colours, look, oit, slots.motion)
@@ -4659,7 +4689,7 @@ fn body_scene(
             None => BodyDraw {
                 name,
                 id,
-                mesh: drawn_mesh(app, b),
+                mesh: if thickness.is_none() { relief.unwrap_or_else(|| drawn_mesh(app, b)) } else { drawn_mesh(app, b) },
                 place: None,
                 face_colors,
                 body_color: slots.body,
@@ -9400,8 +9430,31 @@ fn mesh_tris(sc: &mut GpuScene, m: &solidcraft_engine::geom::Mesh, col: [u8; 4],
     mesh_faces(m, takes, |p, n| sc.tri(p, if lit { n } else { [0.0; 3] }, col));
 }
 
+/// Draw copied highlight triangles with the relief from the same faces in the model.
+fn highlight_mesh_tris(
+    sc: &mut GpuScene,
+    m: &solidcraft_engine::geom::Mesh,
+    slots: Option<crate::scene_palette::BodySlots>,
+    col: [u8; 4],
+    takes: impl Fn(u32) -> bool,
+) {
+    let Some(slots) = slots else { return mesh_tris(sc, m, col, true, takes) };
+    let relief: Vec<_> = sc.palette.relief_slots(slots.faces, slots.face_capacity).filter(|entry| takes(entry.0 - slots.faces)).collect();
+    if relief.is_empty() {
+        return mesh_tris(sc, m, col, true, takes);
+    }
+    let palette = std::sync::Arc::make_mut(&mut sc.palette);
+    let flat = palette.intern(col);
+    let tinted: std::collections::HashMap<_, _> = relief.into_iter().map(|entry| (entry.0 - slots.faces, palette.tint_relief(entry, col))).collect();
+    mesh_face_vertices(m, takes, |face, p, n| sc.tri(p, n, tinted.get(&face).copied().unwrap_or(flat)));
+}
+
 /// Each vertex (position, normal) of the triangles of `m` whose face `takes` accepts.
 pub(crate) fn mesh_faces(m: &solidcraft_engine::geom::Mesh, takes: impl Fn(u32) -> bool, mut vertex: impl FnMut([f32; 3], [f32; 3])) {
+    mesh_face_vertices(m, takes, |_, p, n| vertex(p, n));
+}
+
+fn mesh_face_vertices(m: &solidcraft_engine::geom::Mesh, takes: impl Fn(u32) -> bool, mut vertex: impl FnMut(u32, [f32; 3], [f32; 3])) {
     for (t, f) in m.triangles.iter().zip(&m.tri_face) {
         if !takes(*f) {
             continue;
@@ -9409,7 +9462,7 @@ pub(crate) fn mesh_faces(m: &solidcraft_engine::geom::Mesh, takes: impl Fn(u32) 
         for k in t {
             let i = *k as usize;
             if let (Some(p), Some(n)) = (m.positions.get(i), m.normals.get(i)) {
-                vertex(p.to_f32(), n.to_f32());
+                vertex(*f, p.to_f32(), n.to_f32());
             }
         }
     }
@@ -10520,8 +10573,14 @@ fn light_whole_body(
         feedback.hover_body = Some(b.name.clone());
         return true;
     }
+    // A one-colour placement cannot carry face relief. Copy its faces if the model's own
+    // triangles could not be reused.
+    let slots = body_slots.slots(&b.name);
+    if slots.is_some_and(|slots| feedback.palette.relief_slots(slots.faces, slots.face_capacity).next().is_some()) {
+        return false;
+    }
     // In the entry for the body's motion slot, so its lit placements move with the body.
-    let slot = body_slots.slots(&b.name).map_or(crate::gpu::UNMOVED_SLOT, |s| s.motion);
+    let slot = slots.map_or(crate::gpu::UNMOVED_SLOT, |s| s.motion);
     let colour = std::sync::Arc::make_mut(&mut feedback.palette).intern_moved(lit.colour, slot);
     if instances.add(app, b, colour) {
         return true;
@@ -10598,10 +10657,14 @@ fn build_highlight_with_projection(app: &SolveApp, routes: &[(String, Vec<Vec3>)
     // colour (see `light_whole_body`); this scene's own colours follow.
     // The key first: it reads the arena (`scene_key`), which is held below.
     let key = highlight_geometry_key(app);
+    let model_palette = app.viewport.last_scene.lock().ok().and_then(|scene| scene.as_ref().map(|scene| scene.palette.clone()));
     let body_slots = app.viewport.palette.lock().unwrap_or_else(|e| e.into_inner());
-    let mut sc = GpuScene::with_palette(
-        crate::gpu::Palette::with_stable(body_slots.entries()).with_materials(body_slots.materials()).with_motions(body_slots.motions()),
-    );
+    let mut palette =
+        crate::gpu::Palette::with_stable(body_slots.entries()).with_materials(body_slots.materials()).with_motions(body_slots.motions());
+    if let Some(model) = model_palette {
+        palette = palette.with_stable_relief_from(&model);
+    }
+    let mut sc = GpuScene::with_palette(palette);
     let st = interaction_state(app);
     let s = &app.session;
     let active_bodies = active_body_names(app);
@@ -11116,7 +11179,7 @@ fn build_highlight_with_projection(app: &SolveApp, routes: &[(String, Vec<Vec3>)
                                 }
                             }
                         } else {
-                            mesh_tris(&mut feedback, &m, c4(t.sel_face), true, |f| faces.contains(&(f as usize)));
+                            highlight_mesh_tris(&mut feedback, &m, body_slots.slots(body), c4(t.sel_face), |f| faces.contains(&(f as usize)));
                             let dm = drawn(b);
                             let col = feedback.color(c4(t.sel_edge.gamma_multiply(0.45)));
                             for (ei, e) in dm.edges.iter().enumerate() {
@@ -11151,7 +11214,7 @@ fn build_highlight_with_projection(app: &SolveApp, routes: &[(String, Vec<Vec3>)
                             }
                         }
                     } else {
-                        face_tris(&mut feedback, &m, *index, c4(t.sel_face), true);
+                        highlight_mesh_tris(&mut feedback, &m, body_slots.slots(body), c4(t.sel_face), |f| f as usize == *index);
                         hidden_face_outline(&mut feedback, &drawn(b), *index, t.sel_edge);
                     }
                 }
@@ -11184,7 +11247,7 @@ fn build_highlight_with_projection(app: &SolveApp, routes: &[(String, Vec<Vec3>)
                         {
                             let m = shown(b);
                             let count = b.body.face_count();
-                            mesh_tris(&mut feedback, &m, c4(t.body_selected), true, |f| (f as usize) < count);
+                            highlight_mesh_tris(&mut feedback, &m, body_slots.slots(name), c4(t.body_selected), |f| (f as usize) < count);
                         }
                         // Its hidden edges, dimmed, only when the user asks for them.
                         if app.preferences.show_selected_hidden_edges && !replaced(name) {
@@ -11513,7 +11576,7 @@ fn build_highlight_with_projection(app: &SolveApp, routes: &[(String, Vec<Vec3>)
                     let f = f as usize;
                     hovered_faces.contains(&f) && selected_faces.is_none_or(|s| !s.contains(&f))
                 };
-                mesh_tris(&mut feedback, &lit, hover_col, true, keeps);
+                highlight_mesh_tris(&mut feedback, &lit, body_slots.slots(&b.name), hover_col, keeps);
             }
         }
         // A whole body's edges: the model's own lines, drawn again (see `highlight_edges`).

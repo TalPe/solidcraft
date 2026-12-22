@@ -222,6 +222,7 @@ fn scene(s: &Session, size: [usize; 2], exported: Option<&[String]>) -> Option<(
             }
         }
         scene.meshes.push(SceneMesh {
+            relief: Vec::new(),
             mesh,
             color,
             face_colors,

@@ -1738,6 +1738,11 @@ fn ui_inspect(app: &SolveApp) -> Outcome {
         "frame_ms": app.frame_ms,
         "draw": app.viewport.draw_stats.as_ref().and_then(|s| s.lock().ok().map(|d| json!({
             "draw_calls": d.draw_calls, "triangles": d.triangles, "line_segments": d.line_segments, "supersampled": d.supersampled,
+            "model_upload": {
+                "cpu_us": d.model_upload.cpu_us, "geometry_bytes": d.model_upload.geometry,
+                "placement_bytes": d.model_upload.placements, "palette_bytes": d.model_upload.palette,
+                "planned_index_bytes": d.model_upload.planned, "evaluated_vertices": d.model_upload.evaluated,
+            },
             "gpu": d.gpu.map(|g| json!({
                 "span_us": g.span_us, "slowest": g.slowest, "slowest_us": g.slowest_us, "passes": g.passes,
                 "each": g.passes().iter().map(|(label, us)| json!({"pass": label, "us": us})).collect::<Vec<_>>(),

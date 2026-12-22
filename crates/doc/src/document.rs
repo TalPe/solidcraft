@@ -2201,6 +2201,32 @@ pub enum FeatureKind {
         /// Older designs omit this and read as Straight. New designs save the identity.
         #[serde(default)]
         pattern: KnurlPattern,
+        /// Cosmetic markings preserve the exact source solid.
+        #[serde(default, skip_serializing_if = "crate::knurl::KnurlRepresentation::is_modeled")]
+        representation: crate::knurl::KnurlRepresentation,
+        /// Angle to the stock axis for diagonal and diamond patterns.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[walk(angle = "Helix angle")]
+        helix_angle: Option<Expr>,
+        /// Rotation of the whole planar pattern about the target face's outer normal.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[walk(angle = "Pattern rotation")]
+        planar_rotation: Option<Expr>,
+        /// Persistent name of a straight edge on the selected planar face.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        planar_reference: Option<String>,
+        /// Origin along the face frame reference.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[walk(length = "Origin X")]
+        planar_origin_x: Option<Expr>,
+        /// Origin across the face frame reference.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[walk(length = "Origin Y")]
+        planar_origin_y: Option<Expr>,
+        /// Width of the rectangular partial extent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[walk(length = "Planar width")]
+        planar_width: Option<Expr>,
         #[walk(length = "Pitch")]
         pitch: Expr,
         #[walk(length = "Radial depth")]

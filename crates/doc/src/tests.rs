@@ -5775,6 +5775,13 @@ fn knurl_round_trips_and_rebuilds_with_stable_groove_names() {
         .add_feature(
             FeatureKind::Knurl {
                 pattern: crate::knurl::KnurlPattern::Straight,
+                representation: crate::knurl::KnurlRepresentation::Modeled,
+                helix_angle: None,
+                planar_rotation: None,
+                planar_reference: None,
+                planar_origin_x: None,
+                planar_origin_y: None,
+                planar_width: None,
                 body: body.name.clone().into(),
                 face: FacePick(pick),
                 pitch: "1 mm".into(),

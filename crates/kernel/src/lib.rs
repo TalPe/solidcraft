@@ -182,10 +182,10 @@ pub mod mesh_edit;
 mod modelling;
 #[cfg(feature = "solidcore")]
 pub use modelling::{
-    boolean, box_solid, chamfer, chamfer_carrying_face, chamfer_end, chamfer_sides, chamfer_sides_carrying_face, cylinder, delete_faces,
+    assess_planar_knurl, boolean, box_solid, chamfer, chamfer_carrying_face, chamfer_end, chamfer_sides, chamfer_sides_carrying_face, cylinder, delete_faces,
     delete_faces_grown, draft, draft_faces, extrude, extrude_planar_regions, extrude_tapered, extrude_tapered_between, extrude_whole_sides, fillet,
-    fillet_each, fillet_removing, fillet_setback, loft, loft_regions, loft_to_point, loft_to_point_tangent, loft_to_point_with_rails,
-    loft_with_rails, mirror_symmetric, mutual_trim, offset_faces, revolve, revolve_joining_arcs, revolve_joining_arcs_and_curves, revolve_whole,
+    fillet_each, fillet_removing, fillet_setback, inset_planar_knurl, knurl, loft, loft_regions, loft_to_point, loft_to_point_tangent, loft_to_point_with_rails,
+    loft_with_rails, mirror_symmetric, mutual_trim, offset_faces, planar_knurl, planar_knurl_relief_mask, revolve, revolve_joining_arcs, revolve_joining_arcs_and_curves, revolve_whole,
     revolve_whole_sides, shell, sphere, split_body, split_body_by_faces, split_body_by_sheet_where_it_cuts, split_faces, split_faces_where_crossed,
     split_faces_with_map, straight_knurl, sweep, sweep_helix, sweep_helix_radial, sweep_point_path_with, sweep_whole_sides, sweep_with, swept_volume,
     thicken, torus, transform_face, trim_keep, union_all, wedge,
@@ -199,7 +199,7 @@ pub use cad_geom::vector::directions_aligned;
 /// inputs and errors. The router's own, so the stub build has it too.
 pub use solidcraft_kernel_api as api;
 /// Dimensions of a straight knurl cut.
-pub use solidcraft_kernel_api::KnurlRequest;
+pub use solidcraft_kernel_api::{KnurlGeometry, KnurlRequest};
 /// A straight knurl cut's solid and calculated dimensions.
 pub type KnurlResult = solidcraft_kernel_api::KnurlResult<Body>;
 /// The display mesh's facet angle (`cad-mesh`'s), in every build.
@@ -492,7 +492,7 @@ mod tests {
         let face = (0..held.face_count())
             .find(|&face| exact_cylinder_face(&held, face).is_some_and(|cylinder| !cylinder.internal))
             .ok_or_else(|| KernelError::Failed("missing held stock cylinder face".into()))?;
-        let request = KnurlRequest { pitch: 4.0, depth: 0.2, angle_deg: 90.0, offset: 3.0, length: Some(20.0), reverse: false };
+        let request = KnurlRequest { geometry: KnurlGeometry::Straight, pitch: 4.0, depth: 0.2, angle_deg: 90.0, offset: 3.0, length: Some(20.0), reverse: false };
         let refusal = straight_knurl(&held, held.face_count(), request).err().expect("out-of-range face must be refused");
         assert!(refusal.to_string().contains("no exact loopback mapping"), "{refusal}");
         let own = straight_knurl(&stock, face, request)?;
@@ -514,7 +514,7 @@ mod tests {
         let face = (0..stock.face_count())
             .find(|&face| exact_cylinder_face(&stock, face).is_some_and(|cylinder| !cylinder.internal))
             .ok_or_else(|| KernelError::Failed("missing stock cylinder face".into()))?;
-        let request = KnurlRequest { pitch: 1.0, depth: 0.3, angle_deg: 90.0, offset: 3.0, length: Some(20.0), reverse: false };
+        let request = KnurlRequest { geometry: KnurlGeometry::Straight, pitch: 1.0, depth: 0.3, angle_deg: 90.0, offset: 3.0, length: Some(20.0), reverse: false };
         let result = straight_knurl(&stock, face, request)?;
         assert_eq!(result.groove_count, 94);
         assert!((result.effective_pitch - 1.002_635_953).abs() < 1e-9);

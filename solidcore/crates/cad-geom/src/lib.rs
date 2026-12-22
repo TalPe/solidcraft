@@ -38,6 +38,7 @@ pub mod frame;
 pub mod hash;
 pub mod helix;
 pub mod interval;
+pub mod knurl;
 pub mod lean_geom;
 pub mod loop_close;
 pub mod loop_corner;
@@ -76,6 +77,8 @@ pub mod vec_geom;
 pub mod vector;
 pub mod view_orientation;
 
+#[cfg(test)]
+mod knurl_tests;
 #[cfg(test)]
 mod plate_layout_tests;
 #[cfg(test)]

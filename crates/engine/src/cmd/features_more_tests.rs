@@ -80,7 +80,15 @@ fn knurl_dialog_and_kernel_accept_the_same_band_at_a_tolerant_rim() {
     let made = solidcraft_kernel::straight_knurl(
         &stock.body,
         face,
-        solidcraft_kernel::KnurlRequest { pitch: 4.0, depth: 0.2, angle_deg: 90.0, offset: 4.0, length: Some(length), reverse: false },
+        solidcraft_kernel::KnurlRequest {
+            geometry: solidcraft_kernel::KnurlGeometry::Straight,
+            pitch: 4.0,
+            depth: 0.2,
+            angle_deg: 90.0,
+            offset: 4.0,
+            length: Some(length),
+            reverse: false,
+        },
     )
     .unwrap();
     assert_eq!(shown.groove_count, made.groove_count);
@@ -120,7 +128,7 @@ fn knurl_refusals_leave_the_document_and_body_intact() {
     let features = s.doc.features.len();
     let base = json!({"body":"Stock", "face":[0,15,13], "pitch":1, "depth":0.3, "length":20});
     for (key, value, reason) in [
-        ("face", json!([0, 0, 28]), "cylindrical"),
+        ("face", json!([0, 0, 28]), "positive width and length"),
         ("face", json!("missing-face"), "missing-face"),
         ("pitch", json!(0), "pitch"),
         ("pitch", json!(0.1), "grooves"),
@@ -140,11 +148,13 @@ fn knurl_refusals_leave_the_document_and_body_intact() {
 }
 
 #[test]
-fn knurl_pattern_schema_advertises_only_the_executable_default() {
+fn knurl_pattern_schema_advertises_the_executable_patterns_and_straight_default() {
     let schema = crate::schema::input_schema_for::<crate::schema::knurl::KnurlParams>().to_value();
     let pattern = &schema["properties"]["pattern"];
     assert_eq!(pattern["type"], "string");
-    assert_eq!(pattern["enum"], json!(["straight"]));
+    let expected = solidcraft_doc::knurl::KnurlPattern::ALL
+        .into_iter().filter(|p| p.is_available()).map(|p| p.id()).collect::<Vec<_>>();
+    assert_eq!(pattern["enum"], json!(expected));
     assert_eq!(pattern["default"], "straight");
     assert!(!schema["required"].as_array().unwrap().contains(&json!("pattern")));
 }
@@ -190,11 +200,13 @@ fn knurl_pattern_refusals_preserve_the_design_on_create_and_redefine() {
     let active_sketch = s.active_sketch.expect("the sketch is open for editing");
     let with_open_sketch = s.doc.to_json();
     let mut refused = valid.clone();
-    refused["pattern"] = json!("diagonal_left");
+    let (refused_id, message) = KnurlPattern::ALL.into_iter().find(|p| !p.is_available())
+        .map_or(("future_knurl", "Invalid knurl pattern"), |p| (p.id(), "not implemented yet"));
+    refused["pattern"] = json!(refused_id);
     let error = s.execute("solid.knurl", &refused).unwrap_err().to_string();
-    assert!(error.contains("not implemented yet"), "{error}");
+    assert!(error.contains(message), "{error}");
     let error = s.execute("timeline.redefine", &json!({"feature":feature,"command":"solid.knurl","params":refused})).unwrap_err().to_string();
-    assert!(error.contains("not implemented yet"), "{error}");
+    assert!(error.contains(message), "{error}");
     assert_eq!(s.active_sketch, Some(active_sketch));
     assert_eq!(s.doc.to_json(), with_open_sketch);
     run(&mut s, "sketch.cancel", json!({}));
@@ -9975,5 +9987,333 @@ fn a_rib_reads_its_chain_however_its_curves_were_drawn_and_listed() {
     for curves in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [2, 1, 0]] {
         let v = rib(&three, &curves, along.clone());
         assert!((v - 1760.).abs() < 1e-3, "{curves:?}: {v}");
+    }
+}
+
+#[test]
+fn modeled_knurl_stl_has_closed_connected_grooves_within_the_export_chord() {
+    let folder = crate::tests::Folder::new("knurl-modeled-stl");
+    let mut session = Session::default();
+    run(&mut session, "solid.cylinder", json!({"diameter":30,"height":28,"body_name":"Stock"}));
+    let check_mesh = |session: &mut Session, name: &str| {
+        let path = folder.path(name);
+        run(session, "file.export_stl", json!({"path":path,"chord":0.001}));
+        let mut loaded = Session::default();
+        run(&mut loaded, "file.insert_mesh", json!({"path":path}));
+        let state = loaded.model.state();
+        let facets = state.bodies[0].mesh();
+        // STL stores an independent vertex at each triangle corner. Index equal
+        // coordinates without moving vertices or dropping any exported triangles.
+        let mut mesh = solidcraft_geom::Mesh::default();
+        let mut indices = std::collections::HashMap::new();
+        mesh.triangles = facets.triangles.iter().map(|triangle| {
+            facets.tri(triangle).unwrap().map(|point| {
+                assert!(point.is_finite(), "non-finite STL vertex");
+                let key = [point.x, point.y, point.z].map(|value| (value + 0.0).to_bits());
+                *indices.entry(key).or_insert_with(|| {
+                    let index = u32::try_from(mesh.positions.len()).unwrap();
+                    mesh.positions.push(point);
+                    index
+                })
+            })
+        }).collect();
+        let mut links = vec![Vec::new(); mesh.positions.len()];
+        let mut lowest_in_band = 15.0_f64;
+        let mut outside_radius_error = 0.0_f64;
+        for tri in &mesh.triangles {
+            let [a, b, c] = mesh.tri(tri).unwrap();
+            for (u, v) in [(tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])] {
+                links[u as usize].push(v as usize);
+                links[v as usize].push(u as usize);
+            }
+            for p in [a, b, c] {
+                let r = p.x.hypot(p.y);
+                if (3.0 - 1e-5..=23.0 + 1e-5).contains(&p.z) {
+                    lowest_in_band = lowest_in_band.min(r);
+                } else if p.z > 1e-5 && p.z < 28.0 - 1e-5 {
+                    outside_radius_error = outside_radius_error.max((r - 15.0).abs());
+                }
+            }
+        }
+        let volume = mesh.mass_properties().expect("STL is open or inconsistently oriented").volume;
+        let mut seen = vec![false; mesh.positions.len()];
+        let mut queue = vec![mesh.triangles[0][0] as usize];
+        while let Some(i) = queue.pop() {
+            if !std::mem::replace(&mut seen[i], true) {
+                queue.extend(links[i].iter().copied());
+            }
+        }
+        assert!(links.iter().enumerate().all(|(i, l)| l.is_empty() || seen[i]), "multiple mesh islands");
+        (volume, lowest_in_band, outside_radius_error)
+    };
+    let (plain, _, _) = check_mesh(&mut session, "plain.stl");
+    run(&mut session, "solid.knurl", json!({"body":"Stock","face":[15,0,13],"pitch":1,"depth":0.3,"offset":3,"length":20}));
+    let (knurled, root, outside) = check_mesh(&mut session, "knurled.stl");
+    // Both chordal exports lie within 0.001 mm of their boundaries. A
+    // conservative 10,000 mm² combined boundary area permits 10 mm³ drift.
+    assert!((plain - knurled - 168.088525).abs() < 10.1, "{plain} versus {knurled}");
+    assert!((root - 14.7).abs() < 0.002, "STL did not keep the groove roots: {root}");
+    assert!(outside < 0.002, "mesh disturbed an unknurled collar: {outside}");
+}
+
+#[test]
+fn cosmetic_knurl_preserves_native_geometry_and_manufacturing_mesh() {
+    let folder = crate::tests::Folder::new("knurl-cosmetic");
+    let before_stl = folder.path("before.stl");
+    let after_stl = folder.path("after.stl");
+    let native = folder.path("cosmetic.sc");
+    let mut session = Session::default();
+    run(&mut session, "parameters.add", json!({"name":"diameter_k","expression":"30 mm"}));
+    run(&mut session, "solid.cylinder", json!({"diameter":"diameter_k","height":"28 mm","body_name":"Stock"}));
+    let before = session.model.state().body("Stock").unwrap().body.try_record().unwrap().clone();
+    let volume = body_volume(&session, "Stock");
+    run(&mut session, "file.export_stl", json!({"path":before_stl,"chord":0.001}));
+    let created = run(
+        &mut session,
+        "solid.knurl",
+        json!({"body":"Stock","face":[15,0,13],"representation":"cosmetic",
+        "pitch":"2 mm","depth":"0.3 mm","offset":"3 mm","length":"20 mm"}),
+    );
+    assert_eq!(created["groove_count"], 47);
+    assert!(created.get("root_diameter").is_none());
+    let state = session.model.state();
+    assert_eq!(state.body("Stock").unwrap().body.try_record().unwrap(), &before);
+    assert_eq!(body_volume(&session, "Stock"), volume);
+    assert_eq!(state.knurl_marks.len(), 1);
+    let starts = |mark: &solidcraft_doc::KnurlMark| mark.segments(1024).iter().filter(|[first, _]| (first.z - 3.0).abs() < 1e-7).count();
+    assert_eq!(starts(&state.knurl_marks[0]), 47);
+    let body = state.body("Stock").unwrap();
+    let marks: Vec<_> = state.knurl_marks.iter().collect();
+    let mut budget = crate::cosmetic_threads::Budget::default();
+    let display = body.mesh();
+    let relief = crate::cosmetic_threads::knurl_mesh(body, &display, &marks, &mut budget).expect("a shaded cosmetic surface");
+    assert!(relief.triangle_count() > display.triangle_count(), "cosmetic shading must refine the marked faces");
+    run(&mut session, "file.export_stl", json!({"path":after_stl,"chord":0.001}));
+    let a = std::fs::read(&before_stl).unwrap();
+    let b = std::fs::read(&after_stl).unwrap();
+    assert_eq!(&a[84..], &b[84..], "cosmetic marks changed STL facets");
+    run(&mut session, "edit.undo", json!({}));
+    assert!(session.model.state().knurl_marks.is_empty());
+    run(&mut session, "edit.redo", json!({}));
+    assert_eq!(session.model.state().knurl_marks.len(), 1);
+    run(&mut session, "file.save_as", json!({"path":native}));
+    let mut reopened = Session::default();
+    run(&mut reopened, "doc.open", json!({"path":native}));
+    assert_eq!(reopened.model.state().knurl_marks.len(), 1);
+    assert_eq!(body_volume(&reopened, "Stock"), volume);
+    run(&mut reopened, "parameters.change", json!({"name":"diameter_k","expression":"32 mm"}));
+    let changed = reopened.model.state();
+    assert_eq!(starts(&changed.knurl_marks[0]), 50);
+    assert!((body_volume(&reopened, "Stock") - std::f64::consts::PI * 16.0 * 16.0 * 28.0).abs() < 1e-6);
+}
+
+#[test]
+fn advanced_modeled_knurl_rebuilds_the_same_feature_from_saved_expressions() {
+    use solidcraft_doc::knurl::KnurlPattern;
+    let folder = crate::tests::Folder::new("knurl-advanced-rebuild");
+    for pattern in KnurlPattern::ALL.into_iter().filter(|p| p.is_available() && *p != KnurlPattern::Straight) {
+        let mut session = Session::default();
+        run(&mut session, "parameters.add", json!({"name":"stock_d","expression":"30 mm"}));
+        run(&mut session, "parameters.add", json!({"name":"knurl_pitch","expression":"8 mm"}));
+        run(&mut session, "parameters.add", json!({"name":"knurl_beta","expression":"30 deg"}));
+        run(&mut session, "solid.cylinder", json!({"diameter":"stock_d","height":"28 mm","body_name":"Stock"}));
+        let stock_volume = body_volume(&session, "Stock");
+        let mut args = json!({"body":"Stock","face":[0,15,13],"pattern":pattern.id(),"pitch":"knurl_pitch","depth":"0.3 mm",
+            "angle":"90 deg","offset":"3 mm","length":"20 mm"});
+        if pattern.uses_helix() {
+            args["helix_angle"] = json!("knurl_beta");
+        }
+        let made = run(&mut session, "solid.knurl", args.clone());
+        let feature = made["feature"].as_u64().unwrap();
+        let before = body_volume(&session, "Stock");
+        assert!(before < stock_volume);
+        run(&mut session, "timeline.suppress", json!({"feature":feature,"suppressed":true}));
+        assert!((body_volume(&session, "Stock") - stock_volume).abs() < 1e-6);
+        run(&mut session, "edit.undo", json!({}));
+        assert!((body_volume(&session, "Stock") - before).abs() < 1e-6);
+        run(&mut session, "edit.redo", json!({}));
+        run(&mut session, "timeline.suppress", json!({"feature":feature,"suppressed":false}));
+        let path = folder.path(&format!("{}.sc", pattern.id()));
+        run(&mut session, "file.save_as", json!({"path":path}));
+        let mut reopened = Session::default();
+        run(&mut reopened, "doc.open", json!({"path":path}));
+        assert!((body_volume(&reopened, "Stock") - before).abs() < 1e-6);
+        run(&mut reopened, "parameters.change", json!({"name":"stock_d","expression":"34 mm"}));
+        let rebuilt = reopened.model.state();
+        let report = &rebuilt.knurl_reports[&feature];
+        if pattern.uses_helix() {
+            assert!(matches!(&reopened.doc.feature(feature).unwrap().kind,
+                solidcraft_doc::FeatureKind::Knurl { helix_angle: Some(expr), .. } if expr.as_ref() == "knurl_beta"));
+        }
+        assert!((report.root_diameter - 33.4).abs() < 1e-6);
+        assert!(report.groove_count > made["groove_count"].as_u64().unwrap() as u32);
+        assert!(rebuilt.body("Stock").unwrap().body.validity().is_empty());
+    }
+}
+
+#[test]
+fn planar_cosmetic_knurl_round_trips_on_a_holed_face_without_changing_its_solid() {
+    use solidcraft_doc::knurl::KnurlPattern;
+
+    let files = crate::tests::Folder::new("planar-cosmetic-knurl");
+    let mut session = Session::default();
+    run(&mut session, "sketch.create", json!({"plane":"XY","name":"Plate profile"}));
+    run(&mut session, "sketch.rectangle.two_point", json!({"p0":[0,0],"p1":[50,50]}));
+    for center in [[12, 15], [33, 34]] {
+        run(&mut session, "sketch.circle.center", json!({"center":center,"radius":3}));
+    }
+    run(&mut session, "sketch.finish", json!({}));
+    run(&mut session, "solid.extrude", json!({"sketch":"Plate profile","body_names":["Plate"],"operation":"new","distance":10}));
+    let volume = body_volume(&session, "Plate");
+    let baseline = session.model.state();
+    let body = baseline.body("Plate").unwrap();
+    let index = body.body.face_at_point(cad_values::Vec3::new(5., 7., 10.)).unwrap().unwrap();
+    let face = solidcraft_doc::naming::face_names(body)[index].clone();
+    let target = crate::cmd::knurl_face(body, index).unwrap();
+    assert!(target.is_planar());
+    for pattern in KnurlPattern::ALL {
+        let args = json!({"body":"Plate","face":face,"pattern":pattern.id(),"pitch":1.0,"depth":0.3,
+            "angle":"90 deg","planar_rotation":"15 deg","representation":"cosmetic","full_length":true});
+        let assessment = target.assess(&session, &args);
+        assert!(assessment.blocking.is_empty(), "{:?}", assessment.blocking);
+        assert_eq!(assessment.effective_pitch, Some(1.0));
+        assert_eq!(assessment.root_diameter, None);
+        let made = run(&mut session, "solid.knurl", args);
+        assert_eq!(made["effective_pitch"], 1.0);
+        assert!(made["root_diameter"].is_null());
+        assert_eq!(body_volume(&session, "Plate"), volume);
+        let state = session.model.state();
+        let mark = state.knurl_marks.last().unwrap();
+        assert_eq!(mark.planar_face(), Some(face.as_str()));
+        assert!(matches!(mark.relief_shader_data(), Some(solidcraft_viewport::surface::SurfaceRelief::Planar(_))));
+        let path = files.path(&format!("{}.sc", pattern.id()));
+        run(&mut session, "file.save_as", json!({"path":path}));
+        let mut reopened = Session::default();
+        run(&mut reopened, "doc.open", json!({"path":path}));
+        assert_eq!(reopened.model.state().knurl_marks.len(), 1);
+        assert_eq!(body_volume(&reopened, "Plate"), volume);
+        run(&mut session, "edit.undo", json!({}));
+        assert!(session.model.state().knurl_marks.is_empty());
+        run(&mut session, "edit.redo", json!({}));
+        assert_eq!(session.model.state().knurl_marks.len(), 1);
+        run(&mut session, "edit.undo", json!({}));
+    }
+}
+
+#[test]
+fn planar_knurl_centers_partial_extent_in_rectangular_and_circular_trim_bounds() {
+    for (command, stock) in [
+        ("solid.box", json!({"length":100,"width":50,"height":10,"body_name":"Plate"})),
+        ("solid.cylinder", json!({"diameter":60,"height":10,"body_name":"Plate"})),
+    ] {
+        let mut session = Session::default();
+        run(&mut session, command, stock);
+        let before = body_volume(&session, "Plate");
+        for mode in ["cosmetic", "modeled"] {
+            let result = run(&mut session, "solid.knurl", json!({
+                "body":"Plate","face":[10,12,10],"pattern":"straight","representation":mode,
+                "pitch":"1 mm","depth":"0.3 mm","planar_width":"8 mm","length":"8 mm",
+            }));
+            assert!(result["groove_count"].as_u64().is_some_and(|n| n >= 8));
+            let removed = before - body_volume(&session, "Plate");
+            let expected = if mode == "modeled" { 5.76 } else { 0.0 };
+            assert!((removed - expected).abs() < 1e-7, "{command} {mode}: removed {removed}");
+            run(&mut session, "edit.undo", json!({}));
+        }
+    }
+}
+
+#[test]
+fn planar_knurl_boundary_offset_clips_relief_and_refuses_collapsed_stock() {
+    let mut session = Session::default();
+    run(&mut session, "solid.box", json!({"length":16,"width":16,"height":10,"body_name":"Plate"}));
+    let input = |mode, offset| json!({
+        "body":"Plate","face":[8,8,10],"pattern":"straight","representation":mode,
+        "pitch":"1 mm","depth":"0.3 mm","offset":offset,"full_length":true,
+    });
+    let before = body_volume(&session, "Plate");
+    run(&mut session, "solid.knurl", input("cosmetic", "1 mm"));
+    let model = session.model.state();
+    let Some(solidcraft_viewport::surface::SurfaceRelief::Planar(relief)) = model.knurl_marks[0].relief_shader_data() else {
+        panic!("the setback did not produce a cosmetic planar mask");
+    };
+    assert!(relief.mask.len() >= 2);
+    assert_eq!(body_volume(&session, "Plate"), before);
+    run(&mut session, "edit.undo", json!({}));
+    run(&mut session, "solid.knurl", input("modeled", "1 mm"));
+    assert!((before - body_volume(&session, "Plate") - 17.64).abs() < 1e-7);
+    run(&mut session, "edit.undo", json!({}));
+    let features = session.doc.features.len();
+    for mode in ["cosmetic", "modeled"] {
+        let error = session.execute("solid.knurl", &input(mode, "9 mm")).unwrap_err();
+        assert!(error.to_string().to_lowercase().contains("boundary offset"));
+        assert_eq!(session.doc.features.len(), features);
+        assert_eq!(body_volume(&session, "Plate"), before);
+    }
+}
+
+#[test]
+fn planar_knurl_rejects_curved_faces_and_thin_stock_without_creating_features() {
+    use solidcraft_kernel::{FaceSurface, FaceSurfaceKind, face_surface_kind};
+
+    let mut session = Session::default();
+    run(&mut session, "solid.sphere", json!({"radius":5,"body_name":"Ball"}));
+    run(&mut session, "solid.cone", json!({"radius":5,"height":10,"base":[20,0,0],"body_name":"Cone"}));
+    run(&mut session, "solid.box", json!({"length":50,"width":50,"height":0.2,"body_name":"Plate"}));
+    let state = session.model.state();
+    let ball = state.body("Ball").unwrap();
+    let error = crate::cmd::knurl_face(ball, 0).unwrap_err();
+    assert!(error.to_string().to_lowercase().contains("spherical"));
+    let cone = state.body("Cone").unwrap();
+    let wall = (0..cone.body.face_count()).find(|&face| {
+        matches!(face_surface_kind(&cone.body, face), FaceSurfaceKind::Analytic(FaceSurface::Cone { .. }))
+    }).unwrap();
+    let error = crate::cmd::knurl_face(cone, wall).unwrap_err();
+    assert!(error.to_string().to_lowercase().contains("conical"));
+    let before = session.doc.features.len();
+    let curved_faces = [
+        ("Ball", solidcraft_doc::naming::face_names(ball)[0].clone(), "spherical"),
+        ("Cone", solidcraft_doc::naming::face_names(cone)[wall].clone(), "conical"),
+    ];
+    for (body, face, kind) in curved_faces {
+        for representation in ["modeled", "cosmetic"] {
+            let error = session.execute("solid.knurl", &json!({
+                "body": body, "face": face, "representation": representation,
+                "pitch": 1.0, "depth": 0.3, "full_length": true,
+            })).unwrap_err();
+            let message = error.to_string();
+            assert!(message.to_lowercase().contains(kind), "{error}");
+            assert!(message.contains("Select a planar face or an external cylindrical face."), "{error}");
+            assert_eq!(session.doc.features.len(), before);
+        }
+    }
+    assert!(session.execute("solid.knurl", &json!({"body":"Plate","face":[5,5,0.2],"pitch":1.0,"depth":0.3,"full_length":true})).is_err());
+    assert_eq!(session.doc.features.len(), before);
+}
+
+#[test]
+fn all_planar_patterns_model_a_closed_sparse_prism() {
+    use solidcraft_doc::knurl::KnurlPattern;
+
+    for pattern in KnurlPattern::ALL {
+        let mut session = Session::default();
+        run(&mut session, "solid.box", json!({"length":8,"width":8,"height":10,"body_name":"Plate"}));
+        let made = run(&mut session, "solid.knurl", json!({"body":"Plate","face":[4,4,10],"pattern":pattern.id(),
+            "pitch":"2 mm","depth":"0.3 mm","angle":"90 deg","full_length":true}));
+        assert!(made["root_diameter"].is_null());
+        let state = session.model.state();
+        let plate = state.body("Plate").unwrap();
+        assert!(plate.is_closed() && plate.body.validity().is_empty());
+        assert!(state.knurl_marks.is_empty());
+        let volume = body_volume(&session,"Plate");
+        assert!(volume > 630.0 && volume < 640.0, "{pattern:?}: {volume}");
+        if pattern == KnurlPattern::Straight {
+            assert!((volume - 637.12).abs() < 1.0e-7);
+        }
+        if pattern == KnurlPattern::CrossRecessed {
+            assert!((volume - 639.424).abs() < 1.0e-7);
+        }
+        run(&mut session, "edit.undo", json!({}));
+        assert!((body_volume(&session, "Plate") - 640.0).abs() < 1.0e-7);
     }
 }

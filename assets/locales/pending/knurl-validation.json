@@ -1,5 +1,6 @@
 {
   "en": {
+    "knurl.validation.advanced_stock": "Select a solid cylinder with two complete circular rims for this modeled pattern.",
     "knurl.validation.axial_extent": "Enter an offset and a positive length that fit within the selected cylinder.",
     "knurl.validation.bore_wall": "Reduce the groove depth to leave material between the groove roots and the bore.",
     "knurl.validation.circular_rims": "Select a cylinder with two coaxial circular rims.",
@@ -51,6 +52,7 @@
     "knurl.validation.wall": "Verringern Sie die Rillentiefe, damit der Rillengrund die Zylinderachse nicht erreicht."
   },
   "he": {
+    "knurl.validation.advanced_stock": "לדוגמה ממודלת זו יש לבחור גליל מלא עם שתי שפות עגולות שלמות.",
     "knurl.validation.axial_extent": "יש להזין היסט ואורך חיובי כך שהרצועה תישאר בתחום הגליל שנבחר.",
     "knurl.validation.bore_wall": "יש להקטין את עומק החריצים כדי להשאיר חומר בין תחתית החריצים לקדח.",
     "knurl.validation.circular_rims": "יש לבחור גליל עם שתי שפות מעגליות בעלות ציר משותף.",

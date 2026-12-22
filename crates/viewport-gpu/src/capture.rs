@@ -874,11 +874,34 @@ pub fn scene_geometry(scene: &Scene) -> GpuScene {
         // the body's).
         let faces: HashMap<u32, (Rgb, Option<&OpaqueSurface>)> = m.face_colors.iter().map(|(f, c, s)| (*f, (*c, s.as_ref()))).collect();
         let mesh = &m.mesh;
+        let mut relief_palettes = HashMap::<u32, PaletteIndex>::new();
+        for (face, relief) in &m.relief {
+            let entry = if let Some(entry) = relief_palettes.get(face) {
+                *entry
+            } else {
+                let (colour, finish) = faces.get(face).copied().unwrap_or((m.color, m.finish.as_ref()));
+                let palette = Arc::make_mut(&mut sc.palette);
+                let Some(entry) = palette.own_entry(palette_colour(m, colour)) else { break; };
+                if let Some(finish) = finish {
+                    palette.set_material(entry, Material::of(finish));
+                }
+                if slot != crate::view::UNMOVED_SLOT {
+                    palette.set_motion(entry, slot);
+                }
+                if by_part {
+                    palette.set_hatch(entry, m.hatch);
+                }
+                relief_palettes.insert(*face, entry);
+                entry
+            };
+            Arc::make_mut(&mut sc.palette).set_surface_relief(entry, relief.clone());
+        }
         for (ti, t) in mesh.triangles.iter().enumerate() {
             let (colour, finish) = mesh.tri_face.get(ti).copied().and_then(|f| faces.get(&f).copied()).unwrap_or((m.color, m.finish.as_ref()));
             let rgba = palette_colour(m, colour);
             let key = (rgba, finish.map(finish_key), slot);
-            let col = match own.get(mi).and_then(|o| o.get(&key)) {
+            let special = mesh.tri_face.get(ti).and_then(|face| relief_palettes.get(face));
+            let col = match special.or_else(|| own.get(mi).and_then(|o| o.get(&key))) {
                 Some(i) => *i,
                 None => match finish {
                     None if slot != crate::view::UNMOVED_SLOT => Arc::make_mut(&mut sc.palette).intern_moved(rgba, slot),
@@ -1100,6 +1123,7 @@ mod tests {
     #[test]
     fn a_see_through_body_is_glass_at_its_own_alpha_and_a_solid_one_is_not() {
         let mesh = |opacity: f32| SceneMesh {
+            relief: Vec::new(),
             mesh: sheet(),
             color: Rgb(200, 30, 30),
             face_colors: Vec::new(),
@@ -1167,6 +1191,7 @@ mod tests {
         let triangle = |f: u32| {
             let scene = Scene {
                 meshes: vec![SceneMesh {
+                    relief: Vec::new(),
                     mesh: sheet(),
                     color: Rgb(30, 30, 200),
                     face_colors: Vec::new(),
@@ -1702,6 +1727,7 @@ mod tests {
     #[test]
     fn a_painted_face_keeps_its_bodys_opacity() {
         let mesh = SceneMesh {
+            relief: Vec::new(),
             mesh: sheet(),
             color: Rgb(200, 30, 30),
             face_colors: vec![(0, Rgb(0, 255, 0), None)],

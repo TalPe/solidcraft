@@ -590,6 +590,8 @@ pub enum Content<'a> {
         label: &'a str,
         selected: &'a mut usize,
         options: &'a [(&'a str, &'a str, Option<&'a str>)],
+        /// Optional hover help in option order.
+        help: &'a [&'a str],
     },
     /// A single choice in a long catalogue with localized section headings.
     GroupedChoice {

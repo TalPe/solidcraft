@@ -1,5 +1,11 @@
 {
   "document.link_check_incomplete": "The link check for {name} reached its limit. No cycle was found in the links checked. You can continue using the design.",
+  "knurl.validation.surface_conical": "The selected face is conical. Select a planar face or an external cylindrical face.",
+  "knurl.validation.surface_freeform": "The selected face is freeform. Select a planar face or an external cylindrical face.",
+  "knurl.validation.surface_internal": "The selected face is an internal cylinder. Select the outer cylinder or a planar face.",
+  "knurl.validation.surface_spherical": "The selected face is spherical. Select a planar face or an external cylindrical face.",
+  "knurl.validation.surface_toroidal": "The selected face is toroidal. Select a planar face or an external cylindrical face.",
+  "knurl.validation.surface_unsupported": "The selected surface type is unsupported. Select a planar face or an external cylindrical face.",
   "policy.set_by_organization": "Set by your organization",
   "prefs.anti_aliasing_amd_dx12": "Anti-aliasing uses 1× because the startup check drew nothing with multisampling and passed at 1×. You can choose another setting above; restart to apply it if the check passes.",
   "prefs.appearance.colour": "Color",

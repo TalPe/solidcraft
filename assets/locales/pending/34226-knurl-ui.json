@@ -1,9 +1,10 @@
 {
   "en": {
-    "help.solid.knurl": "Create a knurled pattern on an external cylindrical face. Use it to add grip to a shaft or handle.",
+    "help.solid.knurl": "Create a knurled pattern on an external cylindrical or planar face. Use it to add grip to a part.",
     "knurl.ui.angle": "Groove angle",
     "knurl.ui.angle_tip": "Included angle of the V-shaped groove profile.",
     "knurl.ui.calculated": "Calculated",
+    "knurl.ui.cosmetic": "Cosmetic",
     "knurl.ui.count": "Groove count",
     "knurl.ui.custom": "Custom",
     "knurl.ui.depth_tip": "Radial depth of each groove.",
@@ -14,7 +15,11 @@
     "knurl.ui.full_length": "Full length",
     "knurl.ui.full_length_tip": "Knurl the entire cylindrical face.",
     "knurl.ui.geometry": "Geometry",
+    "knurl.ui.helix_angle": "Helix angle",
+    "knurl.ui.helix_angle_tip": "Angle between the groove and the cylinder axis.",
     "knurl.ui.missing_face": "The selected face is no longer available. Select an external cylindrical face.",
+    "knurl.ui.modeled": "Modeled",
+    "knurl.ui.normal_pitch_tip": "Requested spacing measured perpendicular to the grooves on the developed cylinder.",
     "knurl.ui.offset_tip": "Distance from the start of the cylindrical face to the knurled band.",
     "knurl.ui.one_face": "Select exactly one external cylindrical face.",
     "knurl.ui.pattern": "Knurl pattern",
@@ -22,10 +27,11 @@
     "knurl.ui.pitch": "Pitch",
     "knurl.ui.pitch_preset": "Pitch preset",
     "knurl.ui.pitch_tip": "Requested circumferential spacing between grooves.",
+    "knurl.ui.representation": "Representation",
     "knurl.ui.root_diameter": "Root diameter"
   },
   "ar": {
-    "help.solid.knurl": "أنشئ نمط تخريش على وجه أسطواني خارجي. استخدمه لتحسين القبضة على عمود أو مقبض.",
+    "help.solid.knurl": "أنشئ نمط تخريش على وجه أسطواني خارجي أو وجه مستوٍ. استخدمه لتحسين الإمساك بالقطعة.",
     "knurl.ui.angle": "زاوية الأخدود",
     "knurl.ui.angle_tip": "الزاوية المحصورة بين جانبي مقطع الأخدود على شكل حرف V.",
     "knurl.ui.calculated": "القيم المحسوبة",
@@ -50,7 +56,7 @@
     "knurl.ui.root_diameter": "قطر قاع الأخاديد"
   },
   "de": {
-    "help.solid.knurl": "Erstellen Sie ein Rändelmuster auf einer äußeren Zylinderfläche. Verwenden Sie es, um eine Welle oder einen Griff griffiger zu machen.",
+    "help.solid.knurl": "Erstellen Sie ein Rändelmuster auf einer äußeren Zylinderfläche oder einer ebenen Fläche. So verbessern Sie die Griffigkeit eines Bauteils.",
     "knurl.ui.angle": "Rillenwinkel",
     "knurl.ui.angle_tip": "Öffnungswinkel des V-förmigen Rillenprofils.",
     "knurl.ui.calculated": "Berechnete Werte",
@@ -75,10 +81,11 @@
     "knurl.ui.root_diameter": "Kerndurchmesser"
   },
   "he": {
-    "help.solid.knurl": "יצירת דוגמת חספוס על פאה גלילית חיצונית, לשיפור האחיזה בגל או בידית.",
+    "help.solid.knurl": "יצירת דוגמת חספוס על פאה גלילית חיצונית או על פאה מישורית, לשיפור האחיזה בחלק.",
     "knurl.ui.angle": "זווית החריץ",
     "knurl.ui.angle_tip": "הזווית בין דופנות פרופיל החריץ בצורת V.",
     "knurl.ui.calculated": "ערכים מחושבים",
+    "knurl.ui.cosmetic": "חזותי",
     "knurl.ui.count": "מספר החריצים",
     "knurl.ui.custom": "מותאם אישית",
     "knurl.ui.depth_tip": "העומק הרדיאלי של כל חריץ.",
@@ -89,7 +96,11 @@
     "knurl.ui.full_length": "אורך מלא",
     "knurl.ui.full_length_tip": "חספוס לכל אורך הפאה הגלילית.",
     "knurl.ui.geometry": "גאומטריה",
+    "knurl.ui.helix_angle": "זווית סליל",
+    "knurl.ui.helix_angle_tip": "הזווית בין החריץ לציר הגליל.",
     "knurl.ui.missing_face": "הפאה שנבחרה אינה זמינה עוד. יש לבחור פאה גלילית חיצונית.",
+    "knurl.ui.modeled": "ממודל",
+    "knurl.ui.normal_pitch_tip": "המרווח המבוקש בין החריצים, בניצב להם על פני הגליל הפרושים.",
     "knurl.ui.offset_tip": "המרחק מתחילת הפאה הגלילית עד לרצועת החספוס.",
     "knurl.ui.one_face": "יש לבחור פאה גלילית חיצונית אחת בלבד.",
     "knurl.ui.pattern": "דוגמת חספוס",
@@ -97,10 +108,11 @@
     "knurl.ui.pitch": "פסיעה",
     "knurl.ui.pitch_preset": "פסיעה מוגדרת מראש",
     "knurl.ui.pitch_tip": "המרווח המבוקש בין החריצים לאורך ההיקף.",
+    "knurl.ui.representation": "ייצוג",
     "knurl.ui.root_diameter": "קוטר בתחתית החריצים"
   },
   "ja": {
-    "help.solid.knurl": "外側の円筒面にローレットパターンを作成します。軸やハンドルを滑りにくくするために使用します。",
+    "help.solid.knurl": "外側の円筒面または平面にローレットパターンを作成します。部品を滑りにくくするために使用します。",
     "knurl.ui.angle": "溝角度",
     "knurl.ui.angle_tip": "V字形の溝断面の開き角度。",
     "knurl.ui.calculated": "計算値",
@@ -125,7 +137,7 @@
     "knurl.ui.root_diameter": "谷径"
   },
   "ko": {
-    "help.solid.knurl": "바깥쪽 원통형 면에 널링 패턴을 만듭니다. 축이나 손잡이를 잡을 때 미끄러짐을 줄이기 위해 사용합니다.",
+    "help.solid.knurl": "바깥쪽 원통형 면 또는 평면에 널링 패턴을 만듭니다. 부품을 더 잘 잡을 수 있게 하는 데 사용합니다.",
     "knurl.ui.angle": "홈 각도",
     "knurl.ui.angle_tip": "V자형 홈 단면의 두 면 사이 각도입니다.",
     "knurl.ui.calculated": "계산값",
@@ -150,7 +162,7 @@
     "knurl.ui.root_diameter": "홈 바닥 지름"
   },
   "vi": {
-    "help.solid.knurl": "Tạo mẫu khía nhám trên mặt trụ ngoài. Dùng tính năng này để tăng độ bám của trục hoặc tay cầm.",
+    "help.solid.knurl": "Tạo mẫu khía nhám trên mặt trụ ngoài hoặc mặt phẳng. Dùng tính năng này để tăng độ bám của chi tiết.",
     "knurl.ui.angle": "Góc rãnh",
     "knurl.ui.angle_tip": "Góc giữa hai cạnh của biên dạng rãnh chữ V.",
     "knurl.ui.calculated": "Giá trị tính toán",
@@ -175,7 +187,7 @@
     "knurl.ui.root_diameter": "Đường kính đáy rãnh"
   },
   "zh": {
-    "help.solid.knurl": "在外圆柱面上创建滚花样式。用于提高轴或手柄的抓握力。",
+    "help.solid.knurl": "在外圆柱面或平面上创建滚花样式，以改善零件的抓握力。",
     "knurl.ui.angle": "槽角",
     "knurl.ui.angle_tip": "V 形槽截面两侧之间的夹角。",
     "knurl.ui.calculated": "计算值",

@@ -750,7 +750,7 @@ fn assemble(
 /// ([`solidcore::surface::procedural_sweep::ProceduralSweep::certify`]); `None` for another
 /// motion, or a definition the kernel or the record would refuse (then the wall is its net alone,
 /// as before).
-fn screw_label(
+pub(crate) fn screw_label(
     motion: &Motion,
     along: &solidcore::eval::geometry::Curve,
     t: [f64; 2],

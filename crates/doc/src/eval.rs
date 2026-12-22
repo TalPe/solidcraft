@@ -28,7 +28,7 @@ use solidcraft_kernel::{self as kernel, Body, BoolOp};
 use solidcraft_sketch::{CurveKind, Profile, SolveReport, find_profiles};
 
 use crate::drawing::cutting_line::CuttingLine;
-use crate::expr::{self, Kind, Value};
+use crate::expr::{self, Expr, Kind, Value};
 use crate::lineage::Traced;
 use crate::{
     AxisRef, DocError, Document, Feature, FeatureId, FeatureKind, HoleKind, Operation, PatternAddress, PatternKind, PatternMarker, PatternMember,
@@ -1994,6 +1994,8 @@ pub struct ModelState {
     /// a cosmetic marking, and `model.threads` lists them beside the cosmetic ones (#26387).
     pub modelled_threads: BTreeMap<u64, Vec<ThreadInfo>>,
     pub knurl_reports: BTreeMap<u64, KnurlReport>,
+    /// Display-only Knurl marks placed on the live bodies in this state.
+    pub knurl_marks: Vec<crate::knurl_mark::KnurlMark>,
     pub bodies: Vec<ModelBody>,
     /// Shared between states: a feature that does not change a sketch keeps it as it was.
     pub sketches: Vec<Arc<SolvedSketch>>,
@@ -2252,6 +2254,7 @@ impl ModelState {
             threads,
             modelled_threads,
             knurl_reports,
+            knurl_marks,
             bodies: _,
             sketches,
             sketch_copies,
@@ -2298,6 +2301,7 @@ impl ModelState {
             threads: threads.clone(),
             modelled_threads: modelled_threads.clone(),
             knurl_reports: knurl_reports.clone(),
+            knurl_marks: knurl_marks.clone(),
             bodies,
             sketches: sketches.clone(),
             sketch_copies: sketch_copies.clone(),
@@ -2443,6 +2447,9 @@ impl ModelState {
         serde_json::to_string(&self.threads).unwrap_or_default().hash(&mut h);
         if !self.modelled_threads.is_empty() {
             serde_json::to_string(&self.modelled_threads).unwrap_or_default().hash(&mut h);
+        }
+        if !self.knurl_marks.is_empty() {
+            serde_json::to_string(&self.knurl_marks).unwrap_or_default().hash(&mut h);
         }
         for (feature, report) in &self.knurl_reports {
             feature.hash(&mut h);
@@ -8404,6 +8411,7 @@ impl ModelState {
             && self.named_faces == before.named_faces
             && self.modelled_threads == before.modelled_threads
             && self.knurl_reports == before.knurl_reports
+            && self.knurl_marks == before.knurl_marks
             && self.cut_extents.len() == before.cut_extents.len();
         if !same_rest || self.bodies.len() < before.bodies.len() || self.threads.len() < before.threads.len() {
             return None;
@@ -8467,6 +8475,7 @@ impl ModelState {
             && others_same(&self.named_faces, &before.named_faces, feature)
             && others_same(&self.feature_bodies, &before.feature_bodies, feature)
             && others_same(&self.modelled_threads, &before.modelled_threads, feature)
+            && self.knurl_marks == before.knurl_marks
             && others_same(&self.knurl_reports, &before.knurl_reports, feature);
         if !same_rest {
             return None;
@@ -8919,6 +8928,7 @@ fn pose_moved(old: Option<&FeatureResult>, f: &Feature, fp: u64, state: &ModelSt
         && old.state.threads == state.threads
         && old.state.modelled_threads == state.modelled_threads
         && old.state.knurl_reports == state.knurl_reports
+        && old.state.knurl_marks == state.knurl_marks
         && old.state.construct.len() == state.construct.len();
     same.then_some(after)
 }
@@ -13394,6 +13404,9 @@ impl Model {
                     }
                     for t in st.threads.iter_mut().chain(st.modelled_threads.values_mut().flatten()).filter(|t| t.body == old) {
                         t.body = new.to_string();
+                    }
+                    for mark in st.knurl_marks.iter_mut().filter(|mark| mark.body == old) {
+                        mark.body = new.to_string();
                     }
                     // A Move's record names the bodies it moved (#32379).
                     for b in st.moved.values_mut().flat_map(|r| r.bodies.iter_mut()).filter(|b| b.as_str() == old) {
@@ -34516,16 +34529,32 @@ fn eval_feature_kind(
             st.bodies.splice(i..i + 1, bodies);
             Ok(())
         }
-        FeatureKind::Knurl { body, face, pattern, pitch, depth, angle, offset, length } => {
-            let build = match pattern {
-                crate::knurl::KnurlPattern::Straight => kernel::straight_knurl,
-                _ => return Err(DocError::Invalid(format!("knurl pattern `{}` is not implemented yet", pattern.id()))),
+        FeatureKind::Knurl { body, face, pattern, representation, helix_angle, planar_rotation, planar_reference, planar_origin_x, planar_origin_y, planar_width, pitch, depth, angle, offset, length } => {
+            use crate::knurl::KnurlPattern;
+            if !pattern.is_available() {
+                return Err(DocError::Invalid(format!("knurl pattern `{}` is not implemented yet", pattern.id())));
+            }
+            let beta = || -> Result<f64> {
+                Ok(helix_angle.as_ref().map(|angle| val(vals, angle, Kind::Angle)).transpose()?.map_or(30.0, f64::to_degrees))
+            };
+            let geometry = match pattern {
+                KnurlPattern::Straight if helix_angle.is_none() => kernel::KnurlGeometry::Straight,
+                KnurlPattern::Straight => return Err(DocError::Invalid("Straight knurling does not take a helix angle".into())),
+                KnurlPattern::DiagonalLeft | KnurlPattern::DiagonalRight => kernel::KnurlGeometry::Diagonal {
+                    left: *pattern == KnurlPattern::DiagonalLeft,
+                    angle_deg: beta()?,
+                },
+                KnurlPattern::DiamondRaised | KnurlPattern::DiamondRecessed => kernel::KnurlGeometry::Diamond {
+                    recessed: *pattern == KnurlPattern::DiamondRecessed, angle_deg: beta()?,
+                },
+                KnurlPattern::CrossRaised | KnurlPattern::CrossRecessed if helix_angle.is_none() => kernel::KnurlGeometry::Cross {
+                    recessed: *pattern == KnurlPattern::CrossRecessed,
+                },
+                _ => return Err(DocError::Invalid("a Cross knurl does not take a helix angle".into())),
             };
             let offset = val(vals, offset, Kind::Length)?;
-            if length.is_none() && offset != 0.0 {
-                return Err(DocError::Invalid("a full-length knurl requires zero axial offset".into()));
-            }
             let request = kernel::KnurlRequest {
+                geometry,
                 pitch: val(vals, pitch, Kind::Length)?,
                 depth: val(vals, depth, Kind::Length)?,
                 angle_deg: val(vals, angle, Kind::Angle)?.to_degrees(),
@@ -34542,7 +34571,47 @@ fn eval_feature_kind(
                 None => mb.body.face_at_point(face.0)?,
             }
             .ok_or_else(|| DocError::Invalid("the knurl's face no longer exists on its target body".into()))?;
-            let result = build(&mb.body, index, request)?;
+            let planar = mb.body.planar_face(index).is_some();
+            if !planar && request.length.is_none() && request.offset != 0.0 {
+                return Err(DocError::Invalid("a full-length knurl requires zero axial offset".into()));
+            }
+            if !planar
+                && [planar_rotation.is_some(), planar_reference.is_some(), planar_origin_x.is_some(), planar_origin_y.is_some(), planar_width.is_some()]
+                    .into_iter().any(|value| value)
+            {
+                return Err(DocError::Invalid("Pattern orientation requires a planar target face".into()));
+            }
+            if !representation.is_modeled() || planar {
+                let rotation = planar_rotation.as_ref().map(|value| val(vals, value, Kind::Angle)).transpose()?.unwrap_or(0.0);
+                let helix = if pattern.uses_helix() { Some(beta()?) } else { None };
+                let names = crate::naming::face_names(mb);
+                let face_name = names.get(index).ok_or_else(|| DocError::Invalid("The knurl's face has no stable reference".into()))?;
+                let reference = planar_reference.as_ref().map(|name| {
+                    crate::planar_knurl_edge(&crate::naming::edge_names(mb), name)
+                        .ok_or_else(|| DocError::Invalid("Reselect the planar reference edge".into()))
+                }).transpose()?;
+                let position = |value: &Option<Expr>| value.as_ref().map(|expr| val(vals, expr, Kind::Length)).transpose();
+                let placement = crate::knurl_mark::PlanarPlacement {
+                    origin: cad_values::Vec2::new(position(planar_origin_x)?.unwrap_or_default(), position(planar_origin_y)?.unwrap_or_default()),
+                    width: position(planar_width)?,
+                    rotation,
+                    reference,
+                };
+                let (mark, report) =
+                    crate::knurl_mark::KnurlMark::create(f.id, &mb.name, &mb.body, (index, face_name), *pattern, request, (helix, placement))?;
+                if representation.is_modeled() {
+                    let result = mark.cut_planar(&mb.body, index)?;
+                    let remade = mb.remade(Traced::step(result.body, &[&mb.traced()]));
+                    if let Some(slot) = st.bodies.get_mut(i) {
+                        *slot = remade;
+                    }
+                } else {
+                    st.knurl_marks.push(mark);
+                }
+                st.knurl_reports.insert(f.id, report);
+                return Ok(());
+            }
+            let result = kernel::knurl(&mb.body, index, request)?;
             let report =
                 KnurlReport { groove_count: result.groove_count, effective_pitch: result.effective_pitch, root_diameter: result.root_diameter };
             let nb = Traced::step(result.body, &[&mb.traced()]);
@@ -37066,6 +37135,13 @@ fn lost_turn_line(origin: Vec3, axis: Vec3, why: String, warning: &mut Option<St
 /// the motion once for each; a step the motion cannot place leaves the record as it was. A
 /// modelled thread's record is carried as a cosmetic one's is (#27481).
 fn move_threads(st: &mut ModelState, bodies: &[crate::BodyName], m: &Mat) {
+    for mark in &mut st.knurl_marks {
+        for _ in 0..bodies.iter().filter(|name| **name == mark.body).count() {
+            if let Some(moved) = mark.moved(m) {
+                *mark = moved;
+            }
+        }
+    }
     for t in st.threads.iter_mut().chain(st.modelled_threads.values_mut().flatten()) {
         let n = bodies.iter().filter(|name| **name == t.body).count();
         let mut moved = (n > 0).then(|| t.clone());
@@ -38030,6 +38106,12 @@ fn world_state_placed(
         };
         threads_by_comp.entry(owner).or_default().push((t, offset));
     }
+    let mut marks_by_comp: std::collections::HashMap<u64, Vec<_>> = std::collections::HashMap::new();
+    for mark in &st.knurl_marks {
+        if let Some((body, owner)) = first_body.get(mark.body.as_str()) {
+            marks_by_comp.entry(*owner).or_default().push((mark, doc.model_body_offset(body)));
+        }
+    }
     // A modelled thread is the body's groove: it travels with its body like a cosmetic one.
     let mut modelled_by_comp: std::collections::HashMap<u64, Vec<_>> = std::collections::HashMap::new();
     for t in st.modelled_threads.values().flatten() {
@@ -38144,6 +38226,13 @@ fn world_state_placed(
             t2.axis_point = crate::apply_point(&frame, t.axis_point);
             t2.axis = crate::apply_vector(&frame, *t.axis).unit().ok_or_else(|| DocError::Invalid("a thread's axis cannot be placed".into()))?;
             out.threads.push(t2);
+        }
+        for (mark, offset) in marks_by_comp.get(&comp).into_iter().flatten().copied() {
+            let frame = offset.map(|offset| crate::mat_mul(&m, offset)).unwrap_or(m);
+            if let Some(mut placed) = mark.moved(&frame) {
+                placed.body = names.name(&mark.body, comp, &path);
+                out.knurl_marks.push(placed);
+            }
         }
         // A modelled thread is real geometry, so each occurrence carries its record too.
         for (t, offset) in modelled_by_comp.get(&comp).into_iter().flatten().copied() {

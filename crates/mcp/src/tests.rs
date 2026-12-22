@@ -10416,3 +10416,25 @@ fn strict_mcp_suggestions_guide_common_agent_mistakes_without_fuzzing() {
     let e = err_text(&mut s, "screenshot", json!({"camera": {"target": [0, 0, 0], "yaw": 0.5, "pitch": 0.5, "distance": 50, "fov": 32}}));
     assert!(e.contains("radians") && e.contains("0.56"), "{e}");
 }
+
+#[test]
+fn native_knurl_is_discoverable_editable_and_checked_through_mcp() {
+    let mut s = server();
+    let commands = tool(&mut s, "list_commands", json!({"filter":"knurl"}));
+    assert!(commands.as_array().unwrap().iter().any(|c| c["id"] == "solid.knurl"), "{commands}");
+    let described = tool(&mut s, "describe_command", json!({"id":"solid.knurl","schemas":true}));
+    let input = &described["input"]["properties"];
+    assert!(input.get("helix_angle").is_some() && input.get("depth").is_some(), "{described}");
+    tool(&mut s, "execute", json!({"command":"solid.cylinder","params":{"diameter":30,"height":28,"body_name":"Stock"}}));
+    let base = json!({"body":"Stock","face":[15,0,13],"pitch":4,"depth":0.3,"offset":3,"length":20});
+    let mut invalid = base.clone();
+    invalid["depth"] = json!(-0.3);
+    let rejected = raw_tool(&mut s, "execute", json!({"command":"solid.knurl","params":invalid}));
+    assert_eq!(rejected["result"]["isError"], true, "{rejected}");
+    let created = tool(&mut s, "execute", json!({"command":"solid.knurl","params":base}));
+    let feature = created["feature"].as_u64().expect("Knurl result includes its feature id");
+    assert_eq!(created["groove_count"], 24);
+    let mut edited = base;
+    edited["depth"] = json!(0.2);
+    tool(&mut s, "execute", json!({"command":"timeline.redefine","params":{"feature":feature,"command":"solid.knurl","params":edited}}));
+}

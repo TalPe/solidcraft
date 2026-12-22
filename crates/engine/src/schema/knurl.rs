@@ -4,7 +4,7 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
-use solidcraft_doc::knurl::KnurlPattern;
+use solidcraft_doc::knurl::{KnurlPattern, KnurlRepresentation};
 use solidcraft_ui_text::{format as localize, tr_by_id};
 
 use super::check::whole;
@@ -12,11 +12,11 @@ use super::check::whole;
 use super::features::FeatureResult;
 use super::types::{AngleExpr, FaceRef, FeatureCommon, LengthExpr, feature_common};
 
-/// Cut a knurl into one external cylindrical face as a parametric feature.
+/// Add an editable Modeled or Cosmetic knurl to an external cylindrical or planar face.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct KnurlParams {
-    /// A point in mm on the face, or the face name shown by `model.faces`.
+    /// A point in mm on the target face, or the face name shown by `model.faces`.
     pub face: FaceRef,
     /// The body the face is on, when the pick would otherwise be ambiguous.
     #[serde(default)]
@@ -25,24 +25,50 @@ pub struct KnurlParams {
     #[serde(default, deserialize_with = "deserialize_pattern")]
     #[schemars(schema_with = "pattern_schema")]
     pub pattern: KnurlPattern,
-    /// Straight: requested circumferential pitch along the original radius.
+    /// Model the grooves or show cosmetic relief while preserving the stock. Default: modeled.
+    #[serde(default)]
+    #[schemars(schema_with = "representation_schema")]
+    pub representation: KnurlRepresentation,
+    /// Requested circumferential pitch for cylindrical Straight, or normal pitch for a helical or planar pattern.
     pub pitch: LengthExpr,
-    /// Radial depth below the original cylindrical surface.
+    /// Depth below the original surface, measured radially on a cylinder or normally to a plane.
     pub depth: LengthExpr,
     /// Included V-groove profile angle. Default: 90 degrees.
     #[serde(default)]
     pub angle: Option<AngleExpr>,
-    /// Axial offset from the first end of the cylindrical face. Default: zero.
+    /// Diagonal or Diamond family angle from the cylinder axis or planar pattern direction. Defaults to 30°.
+    #[serde(default)]
+    pub helix_angle: Option<AngleExpr>,
+    /// Rotation about the exterior normal of a planar face, default zero.
+    #[serde(default)]
+    pub planar_rotation: Option<AngleExpr>,
+    /// Name from model.edges of a straight boundary edge on the selected planar face.
+    #[serde(default)]
+    pub planar_reference: Option<String>,
+    /// Pattern origin along the planar reference, relative to the face's frame.
+    #[serde(default)]
+    pub planar_origin_x: Option<LengthExpr>,
+    /// Pattern origin perpendicular to the planar reference, in the face plane.
+    #[serde(default)]
+    pub planar_origin_y: Option<LengthExpr>,
+    /// Width of a rectangular partial extent, centred on the planar origin.
+    #[serde(default)]
+    pub planar_width: Option<LengthExpr>,
+    /// Axial offset on a cylinder or inward setback from all boundaries of a planar face. Default zero.
     #[serde(default)]
     pub offset: Option<LengthExpr>,
-    /// Axial length of the band. Required unless `full_length` is true.
+    /// Axial band length or planar rectangle length. For a partial planar extent, also give `planar_width`.
     #[serde(default)]
     pub length: Option<LengthExpr>,
-    /// Cover the entire cylindrical face. Requires zero offset and no `length`.
+    /// Cover the whole face within any planar setback. Omit `length` and `planar_width`. Cylinders require zero offset.
     #[serde(default)]
     pub full_length: bool,
     #[serde(flatten, deserialize_with = "feature_common")]
     pub common: FeatureCommon,
+}
+
+fn representation_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({ "type": "string", "enum": ["modeled", "cosmetic"], "default": "modeled" })
 }
 
 fn pattern_schema(_: &mut SchemaGenerator) -> Schema {
@@ -91,10 +117,11 @@ fn deserialize_pattern<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Knu
 pub struct KnurlResult {
     #[serde(flatten)]
     pub feature: FeatureResult,
-    /// Whole number of grooves around the cylinder.
+    /// Cylindrical groove count or the largest planned planar groove-family count.
     pub groove_count: u32,
-    /// Circumferential pitch in mm after fitting a whole number of grooves.
+    /// Effective pitch in mm in the pattern's pitch convention.
     pub effective_pitch: f64,
-    /// Diameter in mm at the bottom of the grooves.
-    pub root_diameter: f64,
+    /// Diameter in mm at the bottom of modeled cylindrical grooves.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub root_diameter: Option<f64>,
 }
